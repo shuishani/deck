@@ -1,4 +1,4 @@
-"""模型配置、批准与用量，以及针对消息的待审核草稿；模型请求全部用替身。助理见 test_assistant.py。"""
+"""模型配置、批准与用量，以及针对消息的待审核草稿；模型请求全部用替身。管家见 test_assistant.py。"""
 import json
 from datetime import datetime, timezone
 
@@ -119,8 +119,8 @@ def test_draft_reads_only_its_own_readable_conversation(data, model):
         ai.draft(store, config, 1)
         assert [r['id'] for r in context(model, 'task')] == [allowed['id']]
         assert '不应进入模型' not in json.dumps(model['sent'][-1], ensure_ascii=False)
-        # 未开启 AI 分析的会话不能起草，也不调用模型。
-        with pytest.raises(ValueError, match='未开启 AI 分析'):
+        # AI 不可读的会话不能起草，也不调用模型。
+        with pytest.raises(ValueError, match='AI 不可读'):
             ai.draft(store, config, private)
     store.set_mode(other, 'ai')
     ai.draft(store, config, private)

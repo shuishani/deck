@@ -1,17 +1,20 @@
 import clsx from 'clsx'
-import { CalendarDays, Crosshair, MessageSquareReply, Sparkles, X } from 'lucide-react'
-import { useState } from 'react'
-import { api, type Message, type Task, errorText } from '../api'
+import { Bot, CalendarDays, Crosshair, MessageSquareReply, Sparkles, X } from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
+import { api, type AgentRun, type Message, type Task, errorText } from '../api'
 import { dueDate, fullTime, shortTime } from '../format'
 import { href } from '../router'
 import { useLoad, useActions, useData } from '../state'
 import { levelOf } from '../levels'
 import { statuses, useTaskActions, useTaskReply } from '../tasks'
+import { CopyIcon } from './Copy'
 import { ErrorBar, MessageSkeleton } from './Feedback'
 import { MessageItem } from './MessageItem'
-import { AiTag, ProjectTag } from './Tags'
+import { AiTag, Pill, ProjectTag, type Tone } from './Tags'
 import { useToast } from './Toast'
 import { Button, Dialog, inputClass, Select } from './ui'
+
+const MessageMarkdown = lazy(() => import('./Markdown'))
 
 export function TaskDetail({ id, onClose }: { id: number | null; onClose: () => void }) {
   const { versions, overview, config } = useData()
@@ -54,7 +57,7 @@ export function TaskDetail({ id, onClose }: { id: number | null; onClose: () => 
                 }}
               >
                 <Sparkles className="size-3.5" />
-                问助理
+                问管家
               </Button>
             )}
             {task.source && (
@@ -81,6 +84,7 @@ export function TaskDetail({ id, onClose }: { id: number | null; onClose: () => 
           {task.description && (
             <p className="text-fs13 leading-relaxed whitespace-pre-wrap text-stone-600 dark:text-stone-300">{task.description}</p>
           )}
+          <AgentRuns task={task} runs={data.agent_runs} repo={!!overview?.find((p) => p.key === task.project)?.repo} />
           <details>
             <summary className="min-h-9 cursor-pointer content-center text-fs13 font-semibold">
               相关消息 <span className="ml-1 text-fs12 font-normal text-stone-400 tabular-nums">{data.messages.length + data.missing.length}</span>
@@ -140,6 +144,90 @@ export function TaskDetail({ id, onClose }: { id: number | null; onClose: () => 
   )
 }
 
+const RUN_STATUS: Record<AgentRun['status'], [string, Tone]> = {
+  starting: ['启动中', 'amber'],
+  running: ['运行中', 'sky'],
+  done: ['已完成', 'green'],
+  failed: ['未完成', 'red'],
+  unknown: ['结果未知', 'amber'],
+}
+
+/** 交给 agent：项目填了本地仓库才能派；同一任务同时只跑一个。 */
+function AgentRuns({ task, runs, repo }: { task: Task; runs: AgentRun[]; repo: boolean }) {
+  const { bump } = useActions()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const running = runs.some((run) => run.status === 'starting' || run.status === 'running')
+  if (!repo && !runs.length) return null
+
+  async function start() {
+    setBusy(true)
+    try {
+      await api.startAgent(task.id)
+      bump()
+      toast('已交给 agent，跑完会推送通知')
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section>
+      <header className="mb-2 flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-fs13 font-semibold">交给 agent</h3>
+          <p className="mt-0.5 text-fs12 text-stone-400">Claude Code 在项目仓库的新分支里改代码并提交，不推送、不合并；跑完任务进待审阅。</p>
+        </div>
+        {repo && (
+          <Button size="sm" onClick={() => void start()} disabled={busy || running}>
+            <Bot className="size-3.5" />
+            {running ? '运行中' : busy ? '启动中…' : '交给 agent'}
+          </Button>
+        )}
+      </header>
+      {runs.length > 0 && (
+        <ol className="divide-y divide-stone-100 overflow-hidden rounded-xl border border-stone-200 dark:divide-stone-800 dark:border-stone-800">
+          {runs.map((run) => {
+            const [label, tone] = RUN_STATUS[run.status]
+            return (
+              <li key={run.id} className="space-y-1.5 px-3 py-2.5 text-fs12 text-stone-500 dark:text-stone-400">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Pill dot tone={tone}>{label}</Pill>
+                  {run.branch && <span className="font-mono text-stone-700 dark:text-stone-200">{run.branch}</span>}
+                  {run.commits !== null && <span>{run.commits} 个提交</span>}
+                  <span className="ml-auto" title={fullTime(run.started_at)}>
+                    {run.created_by === 'ai' ? '管家派出 · ' : ''}
+                    {shortTime(run.started_at)}
+                  </span>
+                </div>
+                {run.worktree && (
+                  <div className="flex min-w-0 items-center gap-1">
+                    <span className="truncate font-mono" title={run.worktree}>{run.worktree}</span>
+                    <CopyIcon text={run.worktree} label="复制 worktree 路径" />
+                  </div>
+                )}
+                {run.error && <p className="text-red-600 dark:text-red-400">{run.error}</p>}
+                {run.summary && (
+                  <details>
+                    <summary className="cursor-pointer text-stone-600 dark:text-stone-300">agent 的说明</summary>
+                    <div className="mt-1 leading-relaxed text-stone-600 dark:text-stone-300">
+                      <Suspense fallback={<p className="whitespace-pre-wrap">{run.summary}</p>}>
+                        <MessageMarkdown text={run.summary} />
+                      </Suspense>
+                    </div>
+                  </details>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </section>
+  )
+}
+
 function Meta({ task, projectName }: { task: Task; projectName?: string }) {
   const priority = levelOf(task.priority)
   const { update } = useTaskActions()
@@ -171,7 +259,7 @@ function Meta({ task, projectName }: { task: Task; projectName?: string }) {
   )
 }
 
-/** 处理记录，可由人工保存或助理按指令写入；保存不会改变任务状态。服务端值变化时同步，但不覆盖正在编辑的未保存文本。 */
+/** 处理记录，可由人工保存或管家按指令写入；保存不会改变任务状态。服务端值变化时同步，但不覆盖正在编辑的未保存文本。 */
 function Resolution({ task }: { task: Task }) {
   const { update } = useTaskActions()
   const toast = useToast()

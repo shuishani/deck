@@ -4,7 +4,7 @@ import type { Conversation, ConversationMode, ReplyScope } from './api'
 export const CONVERSATION_MODES: { id: ConversationMode; label: string; hint: string }[] = [
   { id: 'off', label: '停止监听', hint: '不再接收新消息，已有消息保留。' },
   { id: 'listen', label: '仅监听', hint: '接收消息并提醒，AI 不读取。' },
-  { id: 'ai', label: 'AI 分析', hint: 'AI 可读取消息，用于助理和起草。' },
+  { id: 'ai', label: 'AI 可读', hint: 'AI 可读取消息，用于管家和起草。' },
   { id: 'draft', label: '自动起草', hint: 'AI 为需回复的消息起草回复，确认后才发送。' },
 ]
 

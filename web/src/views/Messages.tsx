@@ -37,7 +37,7 @@ export function Messages({ conversation, anchor, project }: { conversation?: num
               <Search className="size-4" />
             </button>
             {aiReady && (
-              <button onClick={() => openAskAi()} className={iconButton} title="助理" aria-label="助理">
+              <button onClick={() => openAskAi()} className={iconButton} title="管家" aria-label="管家">
                 <Sparkles className="size-4" />
               </button>
             )}

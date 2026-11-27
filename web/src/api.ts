@@ -28,6 +28,21 @@ export interface Task {
   message_count: number
 }
 
+/** 任务交给 agent（Claude Code）的一次运行：在项目仓库的新分支和独立 worktree 里改代码并提交 */
+export interface AgentRun {
+  id: number
+  status: 'starting' | 'running' | 'done' | 'failed' | 'unknown'
+  branch: string | null
+  worktree: string | null
+  commits: number | null
+  /** agent 最后的说明 */
+  summary: string | null
+  error: string | null
+  created_by: 'me' | 'ai'
+  started_at: string
+  finished_at: string | null
+}
+
 export type TaskInput = Partial<Pick<Task, 'title' | 'description' | 'resolution' | 'project' | 'status' | 'priority' | 'due'>> & {
   source_message_id?: number
 }
@@ -135,7 +150,7 @@ export interface Conversation {
   chat: 'group' | 'direct'
 }
 
-/** 四档，每档包含上一档：off 停止监听、listen 仅监听、ai AI 分析、draft 自动起草（确认后发送） */
+/** 四档，每档包含上一档：off 停止监听、listen 仅监听、ai AI 可读、draft 自动起草（确认后发送） */
 export type ConversationMode = 'off' | 'listen' | 'ai' | 'draft'
 /** 会话设置一次保存，只改传入的项。 */
 /** 一个或多个会话一次保存，只改传入的项；link / unlink 加上或去掉关联项目。 */
@@ -154,13 +169,15 @@ export interface NotifySettings {
   /** 免打扰：这段时间不推送提醒，结束后仍未处理的照常推送；不影响需回复 */
   quiet_start: string | null
   quiet_end: string | null
-  /** 运行 deck 的电脑上的本机地址：机器人只能在那里改 */
+  /** 运行 deck 的电脑上的本机地址：推送目标只能在那里改 */
   local_url: string
-  /** 钥匙串里有没有 Webhook / 加签密钥 */
+  /** 钥匙串里有没有钉钉机器人 Webhook / 加签密钥 */
   webhook: boolean
   signed: boolean
+  /** 钥匙串里有没有通用 Webhook */
+  hook: boolean
 }
-export type NotifyInput = Omit<NotifySettings, 'webhook' | 'signed' | 'local_url'>
+export type NotifyInput = Omit<NotifySettings, 'webhook' | 'signed' | 'hook' | 'local_url'>
 
 interface SyncResult {
   id: number
@@ -224,6 +241,7 @@ export interface VersionParts {
   conversations: string
   tasks: string
   config: string
+  assistant: string
   health: string
 }
 
@@ -312,7 +330,7 @@ export interface AiReference {
   text: string
 }
 
-/** 助理提出的修改：用户确认后才执行；expired 为之后又提问了，不能再确认。 */
+/** 管家提出的修改：用户确认后才执行；expired 为之后又提问了，不能再确认。 */
 export interface AssistantAction {
   type: 'create_task' | 'update_task' | 'update_conversations' | 'mark_handled' | 'send_message'
   summary: string
@@ -342,8 +360,15 @@ export interface AssistantTurn {
   new_round: boolean
 }
 
+/** 管家在后台做的事：建或挂任务、交给 agent 的运行；at 为发生（或跑完）的时间。 */
+export type AssistantActivity = { at: string; task_id: number; title: string } & (
+  | { kind: 'butler'; action: 'create' | 'attach'; conversation: string; reason: string | null }
+  | { kind: 'agent'; status: AgentRun['status']; branch: string | null; commits: number | null; by: 'me' | 'ai'; headline: string | null; error: string | null }
+)
+
 export interface AssistantView {
   turns: AssistantTurn[]
+  activity: AssistantActivity[]
 }
 
 interface AssistantInput {
@@ -551,12 +576,14 @@ export const api = {
   notify: () => request<{ settings: NotifySettings }>('GET', '/notify'),
   updateNotify: (body: Partial<NotifyInput>) => request<{ settings: NotifySettings }>('POST', '/notify', body),
   setWebhook: (url: string, secret: string) => request<{ settings: NotifySettings }>('POST', '/notify/webhook', { url, secret }),
+  setHook: (url: string) => request<{ settings: NotifySettings }>('POST', '/notify/hook', { url }),
   testNotify: () => request<unknown>('POST', '/notify/test'),
   tasks: () => request<{ tasks: Task[] }>('GET', '/tasks'),
   addTask: (body: TaskInput & { message_ids?: number[] }) => request<{ task: Task }>('POST', '/tasks', body),
   updateTask: (id: number, body: TaskInput) => request<{ task: Task }>('POST', `/tasks/${id}`, body),
   removeTask: (id: number) => request<unknown>('DELETE', `/tasks/${id}`),
-  task: (id: number) => request<{ task: Task; messages: Message[]; missing: number[] }>('GET', `/tasks/${id}`),
+  task: (id: number) => request<{ task: Task; messages: Message[]; missing: number[]; agent_runs: AgentRun[] }>('GET', `/tasks/${id}`),
+  startAgent: (id: number) => request<{ task: Task; agent_runs: AgentRun[] }>('POST', `/tasks/${id}/agent`),
   linkTaskMessages: (id: number, messages: number[]) =>
     request<{ task: Task }>('POST', `/tasks/${id}/messages`, { message_ids: messages }),
   unlinkTaskMessage: (id: number, message: number) => request<{ task: Task }>('DELETE', `/tasks/${id}/messages/${message}`),

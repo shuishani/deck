@@ -5,6 +5,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..labels import BOT_NAME
 from ..runner import Runner, ToolError, run_json
 from .base import MAX_PAGES, PAGE, ChatState, Conversation, Message, parse_time
 
@@ -149,16 +150,19 @@ class DingTalkAdapter:
 
     def _message(self, conversation: str, item: dict) -> Message:
         # 钉钉的消息里没有机器人标记：messageAiSendFlag 只表示「通过 dws 发的」，自己用 deck 发的也带，不能当 bot。
+        # 按机器人名称认出 deck 自己的消息，不算未读和需回复，免得推送或答复引出新的提醒。
+        sender_name = item.get("sender", "")
         return Message(
             source=self.source,
             remote_id=item["messageId"],
             conversation=conversation,
             sender_id=item.get("senderId", ""),
-            sender_name=item.get("sender", ""),
+            sender_name=sender_name,
             text=item.get("text", ""),
             sent_at=_local_to_utc(item["createTime"]),
             reply_to=(item.get("quotedMessage") or {}).get("messageId"),
             raw=item,
+            bot=sender_name == BOT_NAME,
         )
 
 

@@ -17,7 +17,7 @@ function waitLabel(minutes: number | null) {
   return minutes === null ? '不推送' : minutes === 0 ? '立即推送' : minutes < 60 ? `${minutes} 分钟` : `${minutes / 60} 小时`
 }
 
-/** 设置 → 提醒：推送等待时间、工作时间和推送渠道。 */
+/** 设置 → 提醒：推送等待时间、工作时间和推送目标。 */
 export function NotifySection() {
   const { versions } = useData()
   const loaded = useLoad(() => api.notify(), [versions.config])
@@ -118,11 +118,11 @@ function NotifyForm({ settings, onSaved }: { settings: NotifySettings; onSaved: 
             </div>
           </SettingRow>
         </Section>
-        <Section title="推送到钉钉" description="由「deck管家」机器人发到你的钉钉群。">
-          <SettingRow label="自动推送" badge={<Pill dot tone="amber">仅预演</Pill>} hint="当前按以上规则生成预演，记在日志「提醒」分类里，不实际推送。" className="!flex-row items-center">
+        <Section title="推送" description="需回复超时、管家建了任务、agent 跑完都会推送到已配置的目标。">
+          <SettingRow label="自动推送" hint="关闭后不再推送需回复提醒和管家、agent 的通知；发送测试不受影响。" className="!flex-row items-center">
             <Switch checked={draft.enabled} onChange={(enabled) => set({ enabled })} label={<span className="sr-only">自动推送</span>} />
           </SettingRow>
-          <RobotSettings settings={settings} onSaved={onSaved} />
+          <PushTargets settings={settings} onSaved={onSaved} />
         </Section>
       </fieldset>
       {changed && (
@@ -141,57 +141,101 @@ function NotifyForm({ settings, onSaved }: { settings: NotifySettings; onSaved: 
   )
 }
 
-function RobotSettings({ settings, onSaved }: { settings: NotifySettings; onSaved: (data: { settings: NotifySettings }) => void }) {
+function PushTargets({ settings, onSaved }: { settings: NotifySettings; onSaved: (data: { settings: NotifySettings }) => void }) {
   const toast = useToast()
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState<'robot' | 'hook' | null>(null)
   const { busy: testing, run } = useSubmit((message) => toast(message, 'error'))
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname)
+  const saved = (message: string) => (data: { settings: NotifySettings }) => (onSaved(data), setEditing(null), toast(message))
+  const toggle = (target: 'robot' | 'hook') => setEditing(editing === target ? null : target)
 
   function test() {
     return run(async () => {
       await api.testNotify()
-      toast('测试消息已发送，去钉钉看看')
+      toast('测试消息已发送到所有推送目标')
     })
   }
 
   return (
     <>
       <SettingRow
-        label="机器人"
-        badge={<Pill dot tone={settings.webhook ? 'green' : 'amber'}>{settings.webhook ? '已配置' : '未配置'}</Pill>}
+        label="钉钉机器人"
+        badge={<Pill dot tone={settings.webhook ? 'green' : 'stone'}>{settings.webhook ? '已配置' : '未配置'}</Pill>}
         hint={
           <>
             {settings.webhook
-              ? `Webhook${settings.signed ? ' 和加签密钥' : ''}保存在本机钥匙串中${settings.signed ? '' : '，尚未配置加签密钥'}。发送测试会实际发到钉钉，不受自动推送开关影响。`
+              ? `「deck管家」机器人，Webhook${settings.signed ? ' 和加签密钥' : ''}保存在本机钥匙串中${settings.signed ? '' : '，尚未配置加签密钥'}。`
               : '添加钉钉自定义机器人，安全设置选「加签」。'}
-            {!local && (
-              <>
-                {settings.webhook ? '更换' : '配置'}机器人需在运行 deck 的电脑上打开{' '}
-                <a href={`${settings.local_url}#/settings/reminders`} className="font-mono text-accent-600 hover:underline">
-                  {settings.local_url.replace(/\/$/, '')}
-                </a>
-                。
-              </>
-            )}
           </>
         }
       >
-        <div className="flex items-center gap-2">
-          {settings.webhook && (
-            <Button size="sm" onClick={() => void test()} disabled={testing}>
-              <Send className="size-3.5" />
-              {testing ? '发送中…' : '发送测试'}
-            </Button>
-          )}
-          {local && (
-            <Button size="sm" variant="ghost" onClick={() => setEditing(!editing)} aria-expanded={editing}>
-              {editing ? '收起' : settings.webhook ? '更换' : '配置'}
-            </Button>
-          )}
-        </div>
+        {local && (
+          <Button size="sm" variant="ghost" onClick={() => toggle('robot')} aria-expanded={editing === 'robot'}>
+            {editing === 'robot' ? '收起' : settings.webhook ? '更换' : '配置'}
+          </Button>
+        )}
       </SettingRow>
-      {editing && <WebhookForm onDone={(data) => (onSaved(data), setEditing(false), toast('机器人已保存'))} />}
+      {editing === 'robot' && <WebhookForm onDone={saved('钉钉机器人已保存')} />}
+      <SettingRow
+        label="通用 Webhook"
+        badge={<Pill dot tone={settings.hook ? 'green' : 'stone'}>{settings.hook ? '已配置' : '未配置'}</Pill>}
+        hint="同一份通知按 JSON（kind、title、text）POST 到这个地址，Bot 或其他服务都能接收。地址保存在本机钥匙串中。"
+      >
+        {local && (
+          <Button size="sm" variant="ghost" onClick={() => toggle('hook')} aria-expanded={editing === 'hook'}>
+            {editing === 'hook' ? '收起' : settings.hook ? '更换' : '配置'}
+          </Button>
+        )}
+      </SettingRow>
+      {editing === 'hook' && <HookForm configured={settings.hook} onDone={saved} />}
+      {!local && (
+        <SettingRow
+          label="修改推送目标"
+          hint={
+            <>
+              需在运行 deck 的电脑上打开{' '}
+              <a href={`${settings.local_url}#/settings/reminders`} className="font-mono text-accent-600 hover:underline">
+                {settings.local_url.replace(/\/$/, '')}
+              </a>
+              {' '}修改。
+            </>
+          }
+        />
+      )}
+      {(settings.webhook || settings.hook) && (
+        <SettingRow label="发送测试" hint="向所有已配置的目标实际发一条测试消息，不受自动推送开关影响。" className="!flex-row items-center">
+          <Button size="sm" onClick={() => void test()} disabled={testing}>
+            <Send className="size-3.5" />
+            {testing ? '发送中…' : '发送测试'}
+          </Button>
+        </SettingRow>
+      )}
     </>
+  )
+}
+
+function HookForm({ configured, onDone }: {
+  configured: boolean
+  onDone: (message: string) => (data: { settings: NotifySettings }) => void
+}) {
+  const [url, setUrl] = useState('')
+  const { busy, error, run } = useSubmit()
+  const save = (value: string) => run(async () => onDone(value ? '通用 Webhook 已保存' : '通用 Webhook 已移除')(await api.setHook(value)))
+  return (
+    <div className="space-y-2 bg-stone-50 px-4 py-3 dark:bg-stone-800/40">
+      <input value={url} onChange={(e) => setUrl(e.target.value)} disabled={busy} placeholder="https://…" autoComplete="off" spellCheck={false} aria-label="通用 Webhook 地址" className={inputClass} />
+      <InlineError message={error} />
+      <div className="flex justify-end gap-2">
+        {configured && (
+          <Button size="sm" variant="ghost" onClick={() => void save('')} disabled={busy}>
+            移除
+          </Button>
+        )}
+        <Button size="sm" variant="primary" onClick={() => void save(url.trim())} disabled={busy || !url.trim()}>
+          {busy ? '保存中…' : '保存 Webhook'}
+        </Button>
+      </div>
+    </div>
   )
 }
 

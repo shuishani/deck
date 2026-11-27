@@ -27,10 +27,10 @@ const Settings = deferred(() => import('./views/settings/Settings').then((module
 const TaskDialog = deferred(() => import('./components/TaskDialog').then((module) => module.TaskDialog), '创建或关联任务')
 const TaskDetail = deferred(() => import('./components/TaskDetail').then((module) => module.TaskDetail), '任务详情')
 const CommandPalette = deferred(() => import('./components/CommandPalette').then((module) => module.CommandPalette), '搜索')
-const AskAiDrawer = deferred(() => import('./components/AskAiDrawer').then((module) => module.AskAiDrawer), '助理')
+const AskAiDrawer = deferred(() => import('./components/AskAiDrawer').then((module) => module.AskAiDrawer), '管家')
 
 const NO_CONVERSATIONS: OverviewConversation[] = []
-const NO_PARTS: VersionParts = { messages: '', conversations: '', tasks: '', config: '', health: '' }
+const NO_PARTS: VersionParts = { messages: '', conversations: '', tasks: '', config: '', assistant: '', health: '' }
 
 function sameParts(a: VersionParts, b: VersionParts) {
   return (Object.keys(a) as (keyof VersionParts)[]).every((key) => a[key] === b[key])

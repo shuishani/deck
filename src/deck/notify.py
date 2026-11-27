@@ -1,4 +1,4 @@
-"""钉钉推送：设置、机器人 Webhook（存在钥匙串里）和签名发送。什么时候推由后台按这里的规则决定。"""
+"""推送：设置、推送目标（钉钉机器人、通用 Webhook，地址存在钥匙串里）和发送。什么时候推由后台按这里的规则决定。"""
 import base64
 import hashlib
 import hmac
@@ -15,7 +15,10 @@ from .store import Store
 
 WEBHOOK_ITEM = "deck-notify-webhook"
 SECRET_ITEM = "deck-notify-secret"
+# 通用 Webhook：同一份通知按 JSON POST 出去，Bot 或其他服务都能接。
+HOOK_ITEM = "deck-notify-hook"
 _WEBHOOK = re.compile(r"https://oapi\.dingtalk\.com/robot/send\?access_token=[A-Za-z0-9]+")
+_HOOK = re.compile(r"https?://[^\s/]+(/\S*)?")
 # 需处理的消息在上班时间、下班后多少分钟没读也没回就推送；None 表示不推送。
 DEFAULTS = {
     "enabled": True,
@@ -36,8 +39,9 @@ def policy(store: Store) -> dict:
 
 
 def settings(store: Store) -> dict:
-    """推送设置，加上钥匙串里有没有机器人地址和加签密钥（不返回它们本身）。"""
-    return {**policy(store), "webhook": bool(keychain.read(WEBHOOK_ITEM)), "signed": bool(keychain.read(SECRET_ITEM))}
+    """推送设置，加上钥匙串里配了哪些推送目标（不返回地址和密钥本身）。"""
+    return {**policy(store), "webhook": bool(keychain.read(WEBHOOK_ITEM)), "signed": bool(keychain.read(SECRET_ITEM)),
+            "hook": bool(keychain.read(HOOK_ITEM))}
 
 
 def wait(store: Store, now: datetime) -> int | None:
@@ -111,31 +115,126 @@ def set_webhook(store: Store, url: str, secret: str) -> dict:
     return settings(store)
 
 
-def send(title: str, text: str) -> None:
-    """用机器人发一条 Markdown 消息；失败抛 ValueError，不重试。"""
-    url = keychain.read(WEBHOOK_ITEM)
-    if not url:
-        raise ValueError("还没有配置钉钉机器人 Webhook")
+def set_hook(store: Store, url: str) -> dict:
+    """保存通用 Webhook；传空地址即移除。"""
+    url = url.strip()
+    if url and not _HOOK.fullmatch(url):
+        raise ValueError("Webhook 须为 http:// 或 https:// 开头的地址")
+    if url:
+        keychain.write(HOOK_ITEM, url)
+    else:
+        keychain.delete(HOOK_ITEM)
+    store.audit("me", "notify.hook", "notify", {"removed": not url}, "ok")
+    return settings(store)
+
+
+def _post(url: str, body: dict, check) -> None:
+    request = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode(),
+                                     headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            check(response.read())
+    except urllib.error.HTTPError as error:
+        raise ValueError(f"对方返回 HTTP {error.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise ValueError("连接失败，请检查网络") from None
+
+
+def _dingtalk(url: str, title: str, text: str) -> None:
     secret = keychain.read(SECRET_ITEM)
     if secret:
         stamp = str(round(time.time() * 1000))
         digest = hmac.new(secret.encode(), f"{stamp}\n{secret}".encode(), hashlib.sha256).digest()
         url += f"&timestamp={stamp}&sign={urllib.parse.quote_plus(base64.b64encode(digest))}"
-    body = {"msgtype": "markdown", "markdown": {"title": title, "text": text}}
-    request = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode(),
-                                     headers={"Content-Type": "application/json"})
+
+    def check(raw: bytes) -> None:
+        try:
+            result = json.loads(raw)
+        except json.JSONDecodeError:
+            raise ValueError("钉钉返回格式无效") from None
+        if result.get("errcode") != 0:
+            raise ValueError(f"钉钉拒绝了这条消息：{result.get('errmsg', '未知原因')}")
+    _post(url, {"msgtype": "markdown", "markdown": {"title": title, "text": text}}, check)
+
+
+def targets() -> dict[str, str]:
+    """已配置的推送目标：名称 → 地址。"""
+    found = {"钉钉": keychain.read(WEBHOOK_ITEM), "Webhook": keychain.read(HOOK_ITEM)}
+    return {name: url for name, url in found.items() if url}
+
+
+def deliver(kind: str, title: str, text: str) -> dict[str, str | None]:
+    """把一条通知发到所有已配置的目标，返回 目标 → 失败原因（成功为 None）；不重试。text 为 Markdown。"""
+    found = targets()
+    if not found:
+        raise ValueError("还没有配置推送目标")
+    results: dict[str, str | None] = {}
+    for name, url in found.items():
+        try:
+            if name == "钉钉":
+                _dingtalk(url, title, text)
+            else:
+                _post(url, {"kind": kind, "title": title, "text": text}, lambda _raw: None)
+            results[name] = None
+        except ValueError as error:
+            results[name] = str(error)
+    return results
+
+
+def failures(results: dict[str, str | None]) -> str | None:
+    """各目标的失败原因合成一句；全部成功为 None。"""
+    failed = [f"{name}：{error}" for name, error in results.items() if error]
+    return "；".join(failed) or None
+
+
+def announce(store: Store, kind: str, title: str, text: str) -> None:
+    """后台事件（管家建任务、agent 跑完）的通知：关了自动推送、免打扰时段或没配目标时不推；失败记日志，不重试。"""
+    if not policy(store)["enabled"] or quiet(store, datetime.now().astimezone()) or not targets():
+        return
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            result = json.loads(response.read())
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
-        raise ValueError("连接钉钉失败，请检查网络") from None
-    if result.get("errcode") != 0:
-        raise ValueError(f"钉钉拒绝了这条消息：{result.get('errmsg', '未知原因')}")
+        error = failures(deliver(kind, title, text))
+    except Exception as failure:  # noqa: BLE001 - 结果可能已生效，只记类型，不重发。
+        error = f"发送结果未知（{type(failure).__name__}）"
+    store.audit("me", "notify.event", kind, {"title": title}, f"error: {error}" if error else "ok")
+
+
+def reply(text: str) -> None:
+    """管家在钉钉群里回你的话：只发钉钉机器人；是你刚问的，不受自动推送开关和免打扰限制。text 为 Markdown。"""
+    url = keychain.read(WEBHOOK_ITEM)
+    if not url:
+        raise ValueError("还没有配置钉钉机器人")
+    _dingtalk(url, "deck 管家", text)
+
+
+def origin(row) -> str:
+    """推送里写消息从哪来：群聊「群名 · 发送人」；单聊的会话名就是对方，只写一次。"""
+    conversation, sender = escape(row["conversation_name"], 80), escape(row["sender_name"], 80)
+    return conversation if row["chat"] == "direct" or conversation == sender else f"{conversation} · {sender}"
+
+
+def waited(minutes: int) -> str:
+    """等了多久：超过一小时写小时，超过一天写天。"""
+    if minutes < 60:
+        return f"{minutes} 分钟"
+    hours, rest = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours} 小时" + (f" {rest} 分钟" if rest else "")
+    days, hours = divmod(hours, 24)
+    return f"{days} 天" + (f" {hours} 小时" if hours else "")
+
+
+def escape(text: str, limit: int = 500) -> str:
+    """消息原文放进 Markdown 推送：压成一行、截断，转义标记符号，@ 换成全角免得真的 @ 人。"""
+    text = " ".join(text.split())
+    text = text[:limit] + ("…" if len(text) > limit else "")
+    return re.sub(r"([\\`*_{}\[\]()<>#+.!|])", r"\\\1", text).replace("@", "＠")
 
 
 def test(store: Store) -> None:
     try:
-        send("deck 测试", "#### deck管家\n通知渠道测试：收到这条，说明提醒能发到这里。")
+        error = failures(deliver("test", "deck 测试", "通知渠道测试：收到这条，说明提醒能发到这里。"))
+        if error:
+            raise ValueError(error)
     except ValueError as error:
         store.audit("me", "notify.test", "notify", {}, f"error: {error}")
         raise

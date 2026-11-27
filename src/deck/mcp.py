@@ -26,6 +26,7 @@ SENDS = ("messages.send", "messages.edit", "messages.retract")
 INSTRUCTIONS = (
     "deck 是个人的消息与项目中枢：钉钉、channel 的会话（群聊和单聊）消息，以及项目和任务。"
     "先用 overview 或 messages_attention 了解情况。"
+    "管家在后台为超时的需回复自动建任务或挂到已有任务；tasks_get 带任务交给 agent 的运行记录（分支、提交数、说明）。"
     "发送、编辑、撤回都分两步：先调用 *_preview，把预览里的会话名、正文和提示原样告诉用户；"
     "用户明确同意后再调用对应的 *_confirm，参数与预览时一致。不要替用户决定发送。"
 )

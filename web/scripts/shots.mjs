@@ -23,9 +23,9 @@ const assistantTurn = (id, patch = {}) => ({
   ...patch,
 })
 
-/** 助理接口全部假响应：第一轮带两个待确认操作，确认或取消只改假记录，绝不调用真实模型或执行操作。 */
+/** 管家接口全部假响应：第一轮带两个待确认操作，确认或取消只改假记录，绝不调用真实模型或执行操作。 */
 async function mockAssistant(page, turns = []) {
-  const state = { gets: 0, posts: [], acts: [], turns }
+  const state = { gets: 0, posts: [], acts: [], turns, activity: [] }
   await page.route('**/api/config', async (route) => {
     const response = await route.fetch()
     await route.fulfill({ json: { ...await response.json(), ai_ready: true } })
@@ -34,7 +34,7 @@ async function mockAssistant(page, turns = []) {
     const request = route.request()
     if (request.method() === 'GET') {
       state.gets += 1
-      return route.fulfill({ json: { turns: state.turns } })
+      return route.fulfill({ json: { turns: state.turns, activity: state.activity } })
     }
     const body = request.postDataJSON()
     state.posts.push(body)
@@ -44,21 +44,21 @@ async function mockAssistant(page, turns = []) {
     const turn = assistantTurn(state.turns.length + 1, { request_id: body.request_id, question: body.question })
     if (state.posts.length === 1) turn.result.actions = structuredClone(PENDING)
     state.turns = [...state.turns, turn]
-    await route.fulfill({ json: { turns: state.turns } })
+    await route.fulfill({ json: { turns: state.turns, activity: state.activity } })
   })
   await page.route(ACTIONS, async (route) => {
     const body = route.request().postDataJSON()
     state.acts.push(body)
     const action = state.turns.find((turn) => turn.id === body.turn).result.actions[body.index]
     Object.assign(action, body.confirm ? { status: 'done', receipt: { text: '已保存 1 个会话的设置' } } : { status: 'cancelled' })
-    await route.fulfill({ json: { turns: state.turns } })
+    await route.fulfill({ json: { turns: state.turns, activity: state.activity } })
   })
   return state
 }
 
 async function openAssistant(page) {
-  await page.getByRole('button', { name: '助理', exact: true }).filter({ visible: true }).click()
-  return page.locator('aside').filter({ has: page.getByRole('heading', { name: '助理', exact: true }) })
+  await page.getByRole('button', { name: '管家', exact: true }).filter({ visible: true }).click()
+  return page.locator('aside').filter({ has: page.getByRole('heading', { name: '管家', exact: true }) })
 }
 
 const [login, out, only] = process.argv.slice(2)
@@ -75,11 +75,13 @@ const VIEWPORTS = {
   phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
 }
 
+const noOverflow = async (page) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+
 const NOTIFY = {
   enabled: true,
   wait: { work: 15, off: 30 },
   work_days: [1, 2, 3, 4, 5], work_start: '09:30', work_end: '18:30',
-  quiet_start: '22:00', quiet_end: '08:00', webhook: true, signed: true, local_url: 'http://127.0.0.1:8765/',
+  quiet_start: '22:00', quiet_end: '08:00', webhook: true, signed: true, hook: false, local_url: 'http://127.0.0.1:8765/',
 }
 
 async function openChatSettings(page) {
@@ -226,11 +228,39 @@ const PAGES = [
     await page.getByRole('group', { name: '处理这一项' }).first().getByRole('button', { name: '转任务', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: '创建', exact: true }).waitFor()
   } },
+  { name: 'messages-markdown', hash: '#/messages', act: async (page) => {
+    await page.getByText('MX 测试与验收', { exact: true }).first().click()
+    // Markdown 消息渲染加粗、保留换行，不露出星号；普通消息照纯文本。
+    const bold = page.locator('strong', { hasText: '文字草稿保留 7 天' })
+    await bold.waitFor()
+    assert.equal(await page.getByText('**', { exact: false }).count(), 0)
+    assert.equal(await page.locator('strong', { hasText: '输入框：7 天。' }).count(), 1)
+    await page.getByText('不跨设备保留', { exact: false }).last().waitFor()
+    await noOverflow(page)
+  } },
   { name: 'messages-project-filter', hash: '#/messages', act: (page) => page.getByLabel('按项目筛选').first().click() },
   { name: 'tasks', hash: '#/tasks' },
   { name: 'task-detail', hash: '#/tasks', act: async (page) => {
     await page.getByText('登录页白屏排查').first().click()
-    assert.equal(await page.getByRole('dialog').getByRole('button', { name: '任务状态', exact: true }).innerText(), '待处理')
+    const dialog = page.getByRole('dialog')
+    assert.equal(await dialog.getByRole('button', { name: '任务状态', exact: true }).innerText(), '待处理')
+    // 项目填了本地仓库：可以交给 agent；上次没跑完的记录和原因可见。
+    await dialog.getByText('运行超过 60 分钟，已结束', { exact: true }).waitFor()
+    assert.equal(await dialog.getByRole('button', { name: '交给 agent', exact: true }).isEnabled(), true)
+  } },
+  { name: 'task-detail-agent', hash: '#/tasks', act: async (page) => {
+    // 手机上看板一次一列：先切到「进行中」。
+    if (page.viewportSize().width < 768) await page.getByRole('button', { name: /^进行中/ }).click()
+    await page.getByText('修复上传附件失败').first().click()
+    const dialog = page.getByRole('dialog')
+    // 已有一次在运行：不能再派；跑完的一次显示分支、提交数和 agent 的说明。
+    assert.equal(await dialog.getByRole('button', { name: '运行中', exact: true }).isDisabled(), true)
+    await dialog.getByText('2 个提交', { exact: true }).waitFor()
+    await dialog.getByText('管家派出', { exact: false }).first().waitFor()
+    await dialog.getByText('agent 的说明', { exact: true }).click()
+    // 说明按 Markdown 显示：加粗不露出星号。
+    await dialog.locator('strong', { hasText: '验证' }).waitFor()
+    await noOverflow(page)
   } },
   { name: 'projects', hash: '#/projects' },
   { name: 'project-overview', hash: '#/projects/mx', act: async (page) => {
@@ -394,9 +424,9 @@ const PAGES = [
     }
   } },
   { name: 'settings-reminders', hash: '#/settings/reminders', act: async (page) => {
-    // 预演状态只在「自动推送」行标一次。
-    assert.equal(await page.getByText('当前仅预演，不实际推送', { exact: true }).count(), 0)
-    assert.equal(await page.getByText('仅预演', { exact: true }).count(), 1)
+    // 推送已实际发送：不再有预演标记；推送目标是钉钉机器人和通用 Webhook。
+    assert.equal(await page.getByText('仅预演', { exact: false }).count(), 0)
+    for (const label of ['钉钉机器人', '通用 Webhook']) await page.getByText(label, { exact: true }).waitFor()
     assert.equal(await page.getByRole('button', { name: '上班时间推送等待', exact: true }).innerText(), '15 分钟')
   } },
   { name: 'settings-reminders-help', hash: '#/settings/reminders', act: async (page) => {
@@ -411,27 +441,35 @@ const PAGES = [
     // 提醒没有单独的记录页：在日志的「提醒」分类里看。
     if (page.viewportSize().width < 768) await page.getByRole('button', { name: /筛选/ }).click()
     await page.getByRole('button', { name: '提醒', exact: true }).click()
-    for (const text of ['仅预演，未发送', '状态已变化，取消提醒']) await page.getByText(text, { exact: true }).first().waitFor()
+    for (const text of ['消息提醒', '状态已变化，取消提醒']) await page.getByText(text, { exact: true }).first().waitFor()
     await page.getByText('发送消息', { exact: true }).first().waitFor({ state: 'detached' })
   } },
-  { name: 'settings-reminders-delivery', hash: '#/settings/reminders', act: async (page) => {
-    // 机器人一行：说明在左，按钮在右并排；没有折叠的配置详情。
+  { name: 'settings-reminders-delivery', hash: '#/settings/reminders', setup: (page) => page.route('**/api/notify', (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ json: { settings: NOTIFY } }) : route.fallback()), act: async (page) => {
+    // 每个推送目标一行，测试一次发到全部目标；没有折叠的配置详情。
     await page.getByRole('switch', { name: '自动推送', exact: true }).scrollIntoViewIfNeeded()
-    await page.getByText(/保存在本机钥匙串中.*不受自动推送开关影响/).waitFor()
+    await page.getByText(/「deck管家」机器人.*保存在本机钥匙串中/).waitFor()
     assert.equal(await page.locator('summary').filter({ hasText: '配置详情' }).count(), 0)
-    const test = await page.getByRole('button', { name: '发送测试', exact: true }).boundingBox()
-    const change = await page.getByRole('button', { name: '更换', exact: true }).boundingBox()
-    assert.ok(Math.abs(test.y - change.y) < 2 && change.x > test.x)
+    await page.getByText('向所有已配置的目标实际发一条测试消息', { exact: false }).waitFor()
+    for (const name of ['更换', '配置']) assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1)
+  } },
+  { name: 'settings-reminders-hook', hash: '#/settings/reminders', setup: (page) => page.route('**/api/notify', (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ json: { settings: { ...NOTIFY, hook: true } } }) : route.fallback()), act: async (page) => {
+    await page.getByRole('button', { name: '更换', exact: true }).nth(1).click()
+    assert.equal(await page.getByRole('textbox', { name: '通用 Webhook 地址', exact: true }).isVisible(), true)
+    assert.equal(await page.getByRole('button', { name: '保存 Webhook', exact: true }).isDisabled(), true)
+    assert.equal(await page.getByRole('button', { name: '移除', exact: true }).isEnabled(), true)
+    await noOverflow(page)
   } },
   { name: 'settings-reminders-configure', hash: '#/settings/reminders', act: async (page) => {
-    await page.getByRole('button', { name: '更换', exact: true }).click()
+    await page.getByRole('button', { name: /^(更换|配置)$/ }).first().click()
     assert.equal(await page.getByRole('textbox', { name: 'Webhook', exact: true }).isVisible(), true)
     assert.equal(await page.getByRole('button', { name: '保存机器人', exact: true }).isDisabled(), true)
   } },
   { name: 'settings-reminders-unconfigured', hash: '#/settings/reminders', act: async (page) => {
     await page.route('**/api/notify', (route) => route.fulfill({ json: { settings: { ...NOTIFY, webhook: false, signed: false } } }))
     await page.reload()
-    await page.getByRole('button', { name: '配置', exact: true }).click()
+    await page.getByRole('button', { name: '配置', exact: true }).first().click()
     assert.equal(await page.getByRole('textbox', { name: 'Webhook', exact: true }).isVisible(), true)
     assert.equal(await page.getByRole('button', { name: '发送测试', exact: true }).count(), 0)
   } },
@@ -526,7 +564,7 @@ const PAGES = [
   { name: 'settings-chat-dialog', hash: '#/settings', act: async (page) => {
     await openChatSettings(page)
     const dialog = page.getByRole('dialog')
-    assert.equal(await page.getByText('AI 可读取消息，用于助理和起草。', { exact: true }).isVisible(), true)
+    assert.equal(await page.getByText('AI 可读取消息，用于管家和起草。', { exact: true }).isVisible(), true)
     // 安静时段已移到全局推送设置；整个弹窗只有一个保存按钮，未修改时不可保存。
     assert.equal(await dialog.locator('input[type="time"]').count(), 0)
     assert.equal(await dialog.getByRole('button', { name: /^保存/ }).count(), 1)
@@ -563,7 +601,7 @@ const PAGES = [
   { name: 'align-modes', hash: '#/settings', act: async (page) => {
     await openChatSettings(page)
     const modes = page.getByRole('radiogroup', { name: '接收与 AI' })
-    assert.equal(await modes.getByRole('radio', { name: 'AI 分析', exact: true }).getAttribute('aria-checked'), 'true')
+    assert.equal(await modes.getByRole('radio', { name: 'AI 可读', exact: true }).getAttribute('aria-checked'), 'true')
     await modes.getByRole('radio', { name: '仅监听', exact: true }).click()
     await page.getByText('接收消息并提醒，AI 不读取。', { exact: true }).waitFor()
     await modes.getByRole('radio', { name: '自动起草', exact: true }).click()
@@ -597,7 +635,7 @@ const PAGES = [
     assert.deepEqual(state.acts.map(({ turn, index, confirm }) => [turn, index, confirm]), [[1, 0, true], [1, 1, false]])
     assert.equal(await cards.getByRole('button', { name: '确认发送', exact: true }).count(), 0)
     // 持续对话：带上一轮 id；关闭再打开不丢输入，也不重复读取记录。
-    const box = drawer.getByRole('textbox', { name: '向助理提问' })
+    const box = drawer.getByRole('textbox', { name: '向管家提问' })
     // 发出后立刻显示问题和「正在回复」，输入框清空；Enter 发送。
     let release
     state.hold = new Promise((resolve) => { release = resolve })
@@ -614,18 +652,20 @@ const PAGES = [
     assert.equal(state.posts[1].after, 1)
     await box.fill('尚未提交的问题')
     await drawer.getByRole('button', { name: '关闭', exact: true }).click()
-    await page.getByRole('button', { name: '助理', exact: true }).filter({ visible: true }).click()
+    await page.getByRole('button', { name: '管家', exact: true }).filter({ visible: true }).click()
     assert.equal(await box.inputValue(), '尚未提交的问题')
     assert.equal(state.gets, 1)
   } },
   { name: 'assistant-expired', hash: '#/messages', setup: async (page) => {
     const expired = assistantTurn(1, { result: { ...assistantTurn(1).result, actions: [{ ...PENDING[1], status: 'expired' }] } })
-    await mockAssistant(page, [expired, assistantTurn(2)])
+    await mockAssistant(page, [expired, assistantTurn(2, { request_id: 'dingtalk-9' })])
   }, act: async (page) => {
     const drawer = await openAssistant(page)
     // 之前没确认的操作作废，不能再确认。
     await drawer.getByText('已过期', { exact: false }).waitFor()
     assert.equal(await drawer.getByRole('button', { name: '确认发送', exact: true }).count(), 0)
+    // 在钉钉管家群里问的，也在同一个对话里，标明来处。
+    assert.equal(await drawer.getByText('来自钉钉群', { exact: true }).count(), 1)
   } },
   { name: 'assistant-demo', hash: '#/messages', setup: async (page) => {
     await page.route('**/api/config', async (route) => {
@@ -638,14 +678,18 @@ const PAGES = [
     const cards = drawer.getByRole('list', { name: '待确认操作' })
     await cards.getByText('刘洋：档位 仅监听 → 自动起草', { exact: true }).waitFor()
     assert.equal(await cards.getByRole('button', { name: '确认执行', exact: true }).isVisible(), true)
+    // 后台建的任务和 agent 的结果也在同一个对话里，能直接打开任务。
+    await drawer.getByText('用户反馈登录页白屏，属于需要排查的故障。', { exact: true }).waitFor()
+    await drawer.getByText('大附件改为分片上传，并补充了失败提示。', { exact: true }).waitFor()
+    await drawer.getByText('运行超过 60 分钟，已结束', { exact: true }).waitFor()
   } },
   { name: 'task-ask-assistant', hash: '#/tasks', setup: async (page) => {
     await mockAssistant(page)
   }, act: async (page) => {
-    // 任务里不再单独有助理：「问助理」打开全局助理并带上任务。
+    // 任务里不再单独有管家：「问管家」打开管家并带上任务。
     await page.getByText('登录页白屏排查', { exact: true }).filter({ visible: true }).first().click()
-    await page.getByRole('button', { name: '问助理', exact: true }).click()
-    const box = page.getByRole('textbox', { name: '向助理提问' })
+    await page.getByRole('button', { name: '问管家', exact: true }).click()
+    const box = page.getByRole('textbox', { name: '向管家提问' })
     await box.waitFor({ state: 'visible' })
     assert.match(await box.inputValue(), /^关于任务 #\d+「登录页白屏排查」：$/)
   } },

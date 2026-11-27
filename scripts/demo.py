@@ -184,7 +184,10 @@ def build(home: Path, port: int) -> None:
     # 群里几个人接连反馈（群聊默认仅 @我，不计入需回复）；周婷连发几条，合成一项需回复。
     store.add_conversation(Conversation("dingtalk", "demo-dm-burst", "周婷"), chat="direct", projects=["mx"])
     for name, lines in (("MX 测试与验收", (("张伟", "导出报表一直转圈，最后提示超时", 18), ("赵敏", "我这边也是，导出失败", 15),
-                                         ("黄强", "+1，三个月的数据也导出失败", 12))),
+                                         ("黄强", "+1，三个月的数据也导出失败", 12),
+                                         # 平台上按 Markdown 写的消息：deck 里也渲染，不露出星号。
+                                         ("刘洋", "未发送的输入内容会保存在浏览器本地，**文字草稿保留 7 天**，附件草稿只保留 2 小时\n"
+                                                  "**输入框：7 天。**\n不跨设备保留", 10))),
                         ("周婷", (("周婷", "在吗", 7), ("周婷", "合同发你了", 6), ("周婷", "1", 5)))):
         row = store.db.execute("SELECT id, source, remote_id FROM conversations WHERE name = ?", (name,)).fetchone()
         store.add_messages(row["id"], [message(row["source"], row["remote_id"], 100 + i, sender, text, NOW - timedelta(minutes=minutes))
@@ -237,7 +240,20 @@ def build(home: Path, port: int) -> None:
         task_ids.append(task["id"])
     actions.update_task(store, task_ids[3], {"resolution": "原因：主从切换需要验证。处理方式：完成测试环境切换演练。"
                                                           "验证结果：演示用例通过。未核对：生产环境。"})
-    # 助理的一轮假记录（不调用模型）：带一个待确认操作，截图用。
+    # 管家在后台建的任务（不调用模型）：显示在管家对话里。
+    store.claim_butler_review(first_ids[4])
+    store.finish_butler_review(first_ids[4], "create", task_ids[1], reason="用户反馈登录页白屏，属于需要排查的故障。")
+    # 交给 agent 的记录（不启动进程）：上传附件任务先跑完一次、又由管家派出一次正在运行；登录页白屏的一次没跑完。
+    for task_id, actor, status, commits, summary, error in (
+            (task_ids[0], "me", "done", 2, "大附件改为分片上传，并补充了失败提示。\n\n- **原因**：上传接口对大于 10MB 的附件没有分片。\n"
+             "- **改动**：`upload.ts` 按 5MB 分片上传。\n- **验证**：上传 20MB 附件。\n- **回退**：撤销该分支的提交。", None),
+            (task_ids[0], "ai", "running", None, None, None),
+            (task_ids[1], "ai", "failed", 0, None, "运行超过 60 分钟，已结束")):
+        run = store.add_agent_run(task_id, actor)
+        store.start_agent_run(run, f"deck/task-{task_id}", f"{home}/agents/task-{task_id}/worktree", "0" * 40, 0)
+        if status != "running":
+            store.finish_agent_run(run, status, commits=commits, summary=summary, error=error)
+    # 管家的一轮假记录（不调用模型）：带一个待确认操作，截图用。
     shared = store.db.execute("SELECT id, name FROM conversations WHERE name = '刘洋'").fetchone()
     cited = store.message(first_ids[0])
     turn, _ = store.claim_assistant_turn("demo-assistant", "昨天有谁找我？把刘洋改成自动回复", None, False)
@@ -259,8 +275,8 @@ def build(home: Path, port: int) -> None:
         ("task.add", "1", {"title": "修复上传附件失败"}, "ok", 30),
         ("config.update", "settings", {"reply_reminder_hours": 2}, "ok", 10),
         # 后台提醒只记在日志「提醒」分类里。
-        ("notify.reminder", "dingtalk:demo-0", {"delivery": 1, "message": 1, "mode": "preview"}, "仅预演，未发送", 5),
-        ("notify.reminder", "channel:demo-2", {"delivery": 2, "message": 2, "mode": "preview"}, "状态已变化，取消提醒", 3),
+        ("notify.reminder", "dingtalk:demo-0", {"delivery": 1, "message": 1}, "ok", 5),
+        ("notify.reminder", "channel:demo-2", {"delivery": 2, "message": 2}, "状态已变化，取消提醒", 3),
     ]:
         store.audit("me", action, target, detail, result)
     # 操作日志按编号排序：时间也按编号递增，越新越近。

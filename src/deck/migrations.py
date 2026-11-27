@@ -6,7 +6,43 @@
 import sqlite3
 
 BASELINE = 30
-STEPS: list = []
+
+
+def _butler_and_agents(db: sqlite3.Connection) -> None:
+    """v31：管家对每段需回复（按最新一条）只判断一次；任务交给 agent 的每次运行。"""
+    db.execute("""CREATE TABLE IF NOT EXISTS butler_reviews (
+        message    INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        status     TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'unknown')),
+        action     TEXT,
+        task       INTEGER,
+        error      TEXT,
+        created_at TEXT NOT NULL
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS agent_runs (
+        id          INTEGER PRIMARY KEY,
+        task        INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        status      TEXT NOT NULL CHECK (status IN ('starting', 'running', 'done', 'failed', 'unknown')),
+        branch      TEXT,
+        worktree    TEXT,
+        base        TEXT,
+        pid         INTEGER,
+        commits     INTEGER,
+        summary     TEXT,
+        error       TEXT,
+        created_by  TEXT NOT NULL,
+        started_at  TEXT NOT NULL,
+        finished_at TEXT
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS agent_runs_by_task ON agent_runs (task)")
+
+
+def _butler_reason(db: sqlite3.Connection) -> None:
+    """v32：管家判断的理由，显示在管家对话里。"""
+    if "reason" not in {row[1] for row in db.execute("PRAGMA table_info(butler_reviews)")}:
+        db.execute("ALTER TABLE butler_reviews ADD COLUMN reason TEXT")
+
+
+STEPS: list = [_butler_and_agents, _butler_reason]
 
 SCHEMA = """
 CREATE TABLE projects (

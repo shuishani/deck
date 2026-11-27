@@ -28,7 +28,7 @@ def _revision(raw: dict | str | None) -> tuple:
 # 会话 c 关联了项目 ?（会话可关联 0 到多个项目；按项目看时关联即算，用 EXISTS 不会因多关联重复出现）。
 _IN_PROJECT = "EXISTS (SELECT 1 FROM project_conversations pc WHERE pc.conversation = c.id AND pc.project = ?)"
 
-# AI 可读的档位（AI 分析、自动起草）：低于这两档时起草和助理都不读取正文，也不使用已有的 AI 结果。
+# AI 可读的档位（AI 可读、自动起草）：低于这两档时起草和管家都不读取正文，也不使用已有的 AI 结果。
 READABLE_MODES = ("ai", "draft")
 _READABLE = f"c.mode IN {READABLE_MODES}"
 
@@ -47,7 +47,7 @@ def _now() -> str:
 
 
 class AssistantTurnConflict(ValueError):
-    """助理对话已前移，或同一请求编号被用于不同内容。"""
+    """管家对话已前移，或同一请求编号被用于不同内容。"""
 
 
 class Store:
@@ -70,7 +70,7 @@ class Store:
 
     @contextmanager
     def transaction(self):
-        """已有事务由外层提交，让任务变更、审计和助理回执原子落库。"""
+        """已有事务由外层提交，让任务变更、审计和管家回执原子落库。"""
         if self.db.in_transaction:
             yield
         else:
@@ -97,6 +97,11 @@ class Store:
         "config": (
             "SELECT group_concat(key || '=' || value, '|') FROM settings"
             " WHERE key NOT IN ('local_password', 'discover')"),
+        "assistant": (
+            "SELECT (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) || ':' || IFNULL(group_concat(status), '') FROM assistant_turns),"
+            " (SELECT IFNULL(result, '') FROM assistant_turns ORDER BY id DESC LIMIT 1),"
+            " (SELECT COUNT(*) || ':' || IFNULL(MAX(message), 0) FROM butler_reviews WHERE action IN ('create', 'attach')),"
+            " (SELECT COUNT(*) || ':' || IFNULL(group_concat(id || ':' || status || ':' || IFNULL(finished_at, '')), '') FROM agent_runs)"),
     }
 
     def versions(self) -> dict[str, str]:
@@ -628,6 +633,79 @@ class Store:
         with self.db:
             self.db.execute("UPDATE reply_drafts SET status = 'unknown' WHERE status = 'running'")
 
+    # --- 管家判断 ---
+
+    def butler_reviewed(self, ids: list[int]) -> set[int]:
+        if not ids:
+            return set()
+        rows = self.db.execute(f"SELECT message FROM butler_reviews WHERE message IN ({','.join('?' * len(ids))})", ids)
+        return {row["message"] for row in rows}
+
+    def claim_butler_review(self, message: int) -> bool:
+        """每段需回复（按最新一条）只判断一次：已有记录（含失败、未知）不再领取。"""
+        with self.db:
+            return self.db.execute("INSERT OR IGNORE INTO butler_reviews (message, status, created_at) VALUES (?, 'running', ?)",
+                                   (message, _now())).rowcount > 0
+
+    def finish_butler_review(self, message: int, action: str | None, task: int | None, error: str | None = None,
+                             reason: str | None = None) -> None:
+        with self.db:
+            self.db.execute("UPDATE butler_reviews SET status = ?, action = ?, task = ?, error = ?, reason = ?"
+                            " WHERE message = ? AND status = 'running'",
+                            ("done" if error is None else "failed", action, task, error, reason, message))
+
+    def butler_chat(self, since: str, bot_name: str) -> list[sqlite3.Row]:
+        """管家群里 since 之后我发的、还没处理过的消息，从旧到新。管家群是最近一条机器人消息所在的钉钉群。"""
+        return self.db.execute(
+            _MESSAGE_SELECT + " WHERE m.sent_at >= ? AND m.is_me = 1 AND m.retracted_at IS NULL AND m.conversation = ("
+            "SELECT p.conversation FROM messages p JOIN conversations g ON g.id = p.conversation"
+            " WHERE g.source = 'dingtalk' AND g.chat = 'group' AND p.is_me = 0 AND p.sender_name = ? ORDER BY p.id DESC LIMIT 1)"
+            " AND NOT EXISTS (SELECT 1 FROM butler_reviews r WHERE r.message = m.id) ORDER BY m.sent_at, m.id",
+            (since, bot_name)).fetchall()
+
+    def butler_actions(self, limit: int) -> list[sqlite3.Row]:
+        """管家建过或挂过的任务，新的在前；带来源会话名和任务标题。"""
+        return self.db.execute(
+            "SELECT r.created_at, r.action, r.task, r.reason, c.name AS conversation, t.title"
+            " FROM butler_reviews r JOIN messages m ON m.id = r.message JOIN conversations c ON c.id = m.conversation"
+            " JOIN tasks t ON t.id = r.task WHERE r.status = 'done' AND r.action IN ('attach', 'create')"
+            " ORDER BY r.created_at DESC, r.message DESC LIMIT ?", (limit,)).fetchall()
+
+    def abandon_butler_reviews(self) -> None:
+        with self.db:
+            self.db.execute("UPDATE butler_reviews SET status = 'unknown' WHERE status = 'running'")
+
+    # --- 交给 agent 的运行 ---
+
+    def add_agent_run(self, task: int, actor: str) -> int:
+        with self.db:
+            return self.db.execute("INSERT INTO agent_runs (task, status, created_by, started_at) VALUES (?, 'starting', ?, ?)",
+                                   (task, actor, _now())).lastrowid
+
+    def start_agent_run(self, id: int, branch: str, worktree: str, base: str, pid: int) -> None:
+        with self.db:
+            self.db.execute("UPDATE agent_runs SET status = 'running', branch = ?, worktree = ?, base = ?, pid = ?"
+                            " WHERE id = ? AND status = 'starting'", (branch, worktree, base, pid, id))
+
+    def finish_agent_run(self, id: int, status: str, *, commits: int | None = None, summary: str | None = None,
+                         error: str | None = None) -> bool:
+        with self.db:
+            return self.db.execute("UPDATE agent_runs SET status = ?, commits = ?, summary = ?, error = ?, finished_at = ?"
+                                   " WHERE id = ? AND status IN ('starting', 'running')",
+                                   (status, commits, summary, error, _now(), id)).rowcount > 0
+
+    def agent_runs(self, task: int | None = None, status: tuple[str, ...] = ()) -> list[sqlite3.Row]:
+        """新的在前。"""
+        where, params = [], []
+        if task is not None:
+            where.append("task = ?")
+            params.append(task)
+        if status:
+            where.append(f"status IN ({','.join('?' * len(status))})")
+            params.extend(status)
+        return self.db.execute("SELECT * FROM agent_runs" + (" WHERE " + " AND ".join(where) if where else "")
+                               + " ORDER BY id DESC", params).fetchall()
+
     # --- 提醒投递 ---
 
     def claim_reminder(self, message: sqlite3.Row, mode: str, at: str) -> int | None:
@@ -653,7 +731,7 @@ class Store:
             self.db.execute("UPDATE reminder_deliveries SET status = ?, updated_at = ?, error = ? WHERE id = ?",
                             (status, at, error, id))
 
-    # --- 助理：只有一个对话 ---
+    # --- 管家：只有一个对话 ---
 
     def assistant_turns(self) -> list[sqlite3.Row]:
         return self.db.execute("SELECT * FROM assistant_turns ORDER BY id").fetchall()

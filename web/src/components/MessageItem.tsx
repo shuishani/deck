@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { Bot, Check, Copy, CornerUpLeft, ListChecks, ListPlus, MessageSquareReply, Sparkles, Pencil, RotateCcw, SquareCheck, Undo2, type LucideIcon } from 'lucide-react'
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Suspense, forwardRef, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Message, Quote } from '../api'
 import { aiMarks } from '../platforms'
@@ -187,7 +187,7 @@ function Meta({ message, time }: { message: Message; time?: boolean }) {
   )
 }
 
-/** 消息时间；没有按天分组的地方（如助理）用 withDate 带上日期。 */
+/** 消息时间；没有按天分组的地方（如管家）用 withDate 带上日期。 */
 export function MessageTime({ at, withDate }: { at: string; withDate?: boolean }) {
   return <time title={fullTime(at)} className="text-fs12 leading-5 text-stone-400 tabular-nums">{withDate ? shortTime(at) : clock(at)}</time>
 }
@@ -338,8 +338,12 @@ function ActionPanel({ message, items, at, onClose }: { message: Message; items:
   )
 }
 
+const MessageMarkdown = lazy(() => import('./Markdown'))
+/** 看起来带 Markdown 标记（加粗、代码、标题、列表、引用、链接）才按 Markdown 渲染，其余照纯文本显示。 */
+const MARKUP = /\*\*|__|~~|`|\[[^\]\n]+\]\([^)\s]+\)|^ {0,3}(#{1,6} |[-*+] |\d+\. |> )/m
+
 export function MessageText({ text }: { text: string }) {
-  const ref = useRef<HTMLParagraphElement>(null)
+  const ref = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
   const [overflowing, setOverflowing] = useState(false)
 
@@ -348,17 +352,22 @@ export function MessageText({ text }: { text: string }) {
     if (el && !expanded) setOverflowing(el.scrollHeight > el.clientHeight + 2)
   }, [text, expanded])
 
+  const plain = <p className="whitespace-pre-wrap">{highlightMentions(text)}</p>
   return (
     <div>
-      <p
+      <div
         ref={ref}
         className={clsx(
-          'leading-[1.6] whitespace-pre-wrap text-stone-800 [overflow-wrap:anywhere] dark:text-stone-200',
+          'leading-[1.6] text-stone-800 [overflow-wrap:anywhere] dark:text-stone-200',
           !expanded && 'line-clamp-6',
         )}
       >
-        {highlightMentions(text)}
-      </p>
+        {MARKUP.test(text) ? (
+          <Suspense fallback={plain}>
+            <MessageMarkdown text={text} mark={highlightMentions} />
+          </Suspense>
+        ) : plain}
+      </div>
       {(overflowing || expanded) && (
         <button
           onClick={() => setExpanded(!expanded)}

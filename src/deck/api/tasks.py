@@ -1,6 +1,6 @@
-"""任务：列表、详情、增删改，以及挂到任务上的消息。"""
+"""任务：列表、详情、增删改，挂到任务上的消息，以及交给 agent。"""
 
-from .. import actions
+from .. import actions, agents
 from . import PROJECT, not_found, op, shapes
 
 _STATUS = "string 状态：todo / doing / review / done"
@@ -24,7 +24,7 @@ def create_task(ctx, args):
     return {"task": actions.add_task(ctx.store, args)}
 
 
-@op("tasks.get", "GET", r"/api/tasks/(?P<id>\d+)", "read", "任务详情和挂着的消息；已清理的消息列在 missing",
+@op("tasks.get", "GET", r"/api/tasks/(?P<id>\d+)", "read", "任务详情、挂着的消息（已清理的列在 missing）和交给 agent 的运行记录",
     params={"id*": "integer 任务 id"})
 def get_task(ctx, args):
     store = ctx.store
@@ -35,7 +35,23 @@ def get_task(ctx, args):
     rows = [r for r in (store.message(i) for i in ids) if r]
     present = {r["id"] for r in rows}
     return {"task": actions.task_dict(row), "messages": shapes.messages(store, rows),
-            "missing": [i for i in ids if i not in present]}
+            "missing": [i for i in ids if i not in present], "agent_runs": _runs(store, row["id"])}
+
+
+def _runs(store, task: int) -> list[dict]:
+    keys = ("id", "status", "branch", "worktree", "commits", "summary", "error", "created_by", "started_at", "finished_at")
+    return [{k: run[k] for k in keys} for run in store.agent_runs(task)]
+
+
+@op("tasks.agent", "POST", r"/api/tasks/(?P<id>\d+)/agent", "write",
+    "把任务交给 Claude Code：在项目本地仓库的新分支和独立 worktree 里改代码并提交，不推送、不合并；跑完任务进待审阅",
+    params={"id*": "integer 任务 id"})
+def start_agent(ctx, args):
+    id = int(args["id"])
+    if not ctx.store.task(id):
+        raise not_found("任务不存在")
+    agents.start(ctx.store, ctx.config, id)
+    return {"task": actions.task_dict(ctx.store.task(id)), "agent_runs": _runs(ctx.store, id)}
 
 
 @op("tasks.link", "POST", r"/api/tasks/(?P<id>\d+)/messages", "write", "把消息挂到任务上：message_ids 或 message_id",

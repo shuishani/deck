@@ -1,4 +1,4 @@
-"""全局助理：工具查询只读 AI 可读的会话，修改只生成待确认操作；模型和发送均用隔离替身。"""
+"""管家：工具查询只读 AI 可读的会话，修改只生成待确认操作；模型和发送均用隔离替身。"""
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -42,7 +42,7 @@ def model(store, monkeypatch):
 
 @pytest.fixture
 def data(store):
-    """会话 1「测试群」AI 分析并关联 mx；会话 2「运维」单聊仅监听。"""
+    """会话 1「测试群」AI 可读并关联 mx；会话 2「运维」单聊仅监听。"""
     ops = store.add_conversation(Conversation('dingtalk', 'ops', '运维'), chat='direct', mode='listen')
     store.set_rules(1, {'scope': 'all', 'keywords': []})
     yesterday = NOW - timedelta(days=1)
@@ -81,7 +81,7 @@ def test_assistant_reads_through_tools_and_only_ai_readable_content(store, confi
     assert '上传失败' in outputs['c0'] and '机密内容' not in json.dumps(outputs, ensure_ascii=False)
     # 仅监听的会话只给元数据：需回复里有它，但没有正文。
     threads = {t['conversation']: t for t in json.loads(outputs['c1'])['threads']}
-    assert '未开启 AI 分析' in threads['运维']['note'] and 'messages' not in threads['运维']
+    assert 'AI 不可读' in threads['运维']['note'] and 'messages' not in threads['运维']
     rows = {c['name']: c for c in json.loads(outputs['c2'])['conversations']}
     assert (rows['运维']['ai_readable'], rows['运维']['needs_reply'], rows['测试群']['projects']) == (False, True, ['mx'])
     for key in ('c3', 'c4', 'c5'):
@@ -100,7 +100,10 @@ def test_changes_wait_for_confirmation_and_run_once(store, config, model, data):
          ('propose_update_conversations', {'conversation_ids': [ops], 'mode': 'bad'})],
         '已生成待确认操作。',
     ]
+    before_version = store.versions()['assistant']
     turn = ask(store, config, '把运维改成自动回复，再建个任务')['turns'][-1]
+    asked_version = store.versions()['assistant']
+    assert asked_version != before_version
     pending = turn['result']['actions']
     assert [a['status'] for a in pending] == ['pending'] * 4  # 无效的那个没生成
     assert pending[0]['summary'] == '运维：档位 仅监听 → 自动起草'
@@ -110,6 +113,7 @@ def test_changes_wait_for_confirmation_and_run_once(store, config, model, data):
     assert store.conversation(ops)['mode'] == 'listen' and len(store.tasks()) == 1
     confirm = lambda index, yes=True: assistant.act(store, config, None, 'cli', turn['id'], index, yes)
     assert confirm(0)['turns'][-1]['result']['actions'][0]['status'] == 'done'
+    assert store.versions()['assistant'] != asked_version
     assert store.conversation(ops)['mode'] == 'draft'
     with pytest.raises(ValueError, match='处理过'):
         confirm(0)
@@ -193,9 +197,48 @@ def test_cli_ask_is_the_same_assistant_conversation(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(ai, '_complete', complete)
     capsys.readouterr()
     assert cli.main(['ai', 'ask', '把群改成自动回复']) == 0
-    assert capsys.readouterr().out == '已生成待确认操作。\n待确认（请在网页助理里确认）：群：档位 AI 分析 → 自动起草\n'
+    assert capsys.readouterr().out == '已生成待确认操作。\n待确认（请在网页上的管家里确认）：群：档位 AI 可读 → 自动起草\n'
     # 接着上一轮：带上历史；--new 开始新一轮。
     assert cli.main(['ai', 'ask', '谢谢']) == 0 and len(sent[-1]) == 4
     assert cli.main(['ai', 'ask', '重新开始', '--new']) == 0 and len(sent[-1]) == 2
     with pytest.raises(SystemExit):
         cli.main(['ai', 'ask', 'x', '--project', 'mx'])
+
+
+def test_butler_group_chat_answers_and_confirms_like_the_web(store, config, model, data, monkeypatch):
+    from deck import butler
+    _, ops = data
+    replies = []
+    monkeypatch.setattr('deck.notify.reply', replies.append)
+    family = store.add_conversation(Conversation('dingtalk', 'family', '家庭群'), chat='group', mode='listen')
+    other = store.add_conversation(Conversation('dingtalk', 'other', '别的群'), chat='group', mode='listen')
+
+    def say(conversation, remote, text, minutes=0, sender='ME', sender_name='李涛'):
+        at = NOW - timedelta(minutes=minutes)
+        store.add_messages(conversation, [Message('dingtalk', remote, 'x', sender, sender_name, text, at)], {'ME'})
+        return store.db.execute('SELECT id FROM messages WHERE remote_id = ?', (remote,)).fetchone()[0]
+    # 管家群按机器人名称认出：别的群、太早的话都不答。
+    say(family, 'push', '#### 需回复\n\n测试', 30, sender='ROBOT', sender_name='deck管家')
+    say(family, 'old', '早先的话', 20)
+    say(other, 'elsewhere', '别的群里的话')
+    asked = say(family, 'q', '把运维改成 AI 可读，@张三 那条 [M1] 怎么样了')
+    model['script'] = [[('propose_update_conversations', {'conversation_ids': [ops], 'mode': 'ai'})],
+                       '张三反馈上传失败 [M1]，`已建任务` [T7]。']
+    assert butler.chat_once(store, config) == 1 and butler.chat_once(store, config) == 0
+    assert not replies[0].startswith('####')
+    assert '张三反馈上传失败，已建任务（任务 #7）' in replies[0] and '`' not in replies[0] and '[M' not in replies[0]
+    assert '运维：档位 仅监听 → AI 可读' in replies[0] and '回复「确认」或「取消」。' in replies[0] and '1. ' not in replies[0]
+    # 和网页是同一个对话：这一轮按消息编号记着，网页上能看到。
+    assert assistant.read(store)['turns'][-1]['request_id'] == f'dingtalk-{asked}'
+    # 回「确认」和网页上点确认是同一个操作，只执行一次。
+    say(family, 'yes', '确认')
+    say(family, 'again', '确认 1')
+    assert butler.chat_once(store, config) == 2
+    assert replies[1] == '已执行 · 运维：档位 仅监听 → AI 可读' and replies[2] == '最新一轮没有第 1 个待确认操作。'
+    assert store.conversation(ops)['mode'] == 'ai'
+    # 回复失败：记日志，不重发。
+    monkeypatch.setattr('deck.notify.reply', lambda _text: (_ for _ in ()).throw(ValueError('钉钉拒绝了这条消息')))
+    say(family, 'no', '取消')
+    assert butler.chat_once(store, config) == 1 and butler.chat_once(store, config) == 0
+    [row] = store.db.execute("SELECT result FROM audit WHERE action = 'butler.chat' ORDER BY id DESC LIMIT 1").fetchall()
+    assert row[0] == 'error: 钉钉拒绝了这条消息'

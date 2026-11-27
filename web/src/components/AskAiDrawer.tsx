@@ -3,9 +3,9 @@ import { Sparkles, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { AssistThread } from './AssistThread'
 
-const examples = ['昨天有谁找我？', '还有哪些需回复没处理？', '本周哪些任务快到期或已逾期？', '哪些会话还没开启 AI 分析？']
+const examples = ['昨天有谁找我？', '还有哪些需回复没处理？', '本周哪些任务快到期或已逾期？', '哪些会话还不是 AI 可读？']
 
-/** 全局助理：只有一个持续对话，记录在服务端，跨设备共用。抽屉首次打开后一直保留，关闭再打开不丢输入。 */
+/** 管家：只有一个持续对话，记录在服务端，跨设备共用。抽屉首次打开后一直保留，关闭再打开不丢输入。 */
 export function AskAiDrawer({ open, onClose, draft }: { open: boolean; onClose: () => void; draft?: { text: string; at: number } }) {
   const aside = useRef<HTMLElement>(null)
 
@@ -37,7 +37,7 @@ export function AskAiDrawer({ open, onClose, draft }: { open: boolean; onClose: 
           <span className="flex size-7 items-center justify-center rounded-lg bg-stone-100 text-stone-700 dark:bg-stone-800 dark:text-stone-200">
             <Sparkles className="size-4" />
           </span>
-          <h2 className="flex-1 font-semibold">助理</h2>
+          <h2 className="flex-1 font-semibold">管家</h2>
           <button onClick={onClose} className="rounded-md p-1 text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800" aria-label="关闭">
             <X className="size-4" />
           </button>
@@ -48,7 +48,7 @@ export function AskAiDrawer({ open, onClose, draft }: { open: boolean; onClose: 
           empty={(ctx) => (
             <div className="space-y-2">
               <p className="text-fs13 leading-relaxed text-stone-500 dark:text-stone-400">
-                可以问谁找过你、哪些还没回、任务进展，也可以让助理改会话设置、建任务或回复消息。
+                可以问谁找过你、哪些还没回、任务进展，也可以让管家改会话设置、建任务或回复消息。
               </p>
               <div className="flex flex-col gap-2">
                 {examples.map((example) => (

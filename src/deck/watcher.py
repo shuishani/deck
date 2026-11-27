@@ -12,7 +12,7 @@ from .adapters import SOURCES
 from .adapters import adapter_for as default_adapter_for
 from .config import Config, current
 from .background import Worker
-from . import reminders, replies
+from . import agents, butler, reminders, replies
 from .store import Store
 from .sync import refresh_chats, sync
 
@@ -54,7 +54,10 @@ class Watcher:
         self._thread: threading.Thread | None = None
         self._lock: int | None = None
         self._reminders = Worker(config, reminders.run_once, "reminder")
-        self._replies = Worker(config, replies.Drafter(), "draft")
+        self._workers = [self._reminders, Worker(config, replies.Drafter(), "draft"),
+                         Worker(config, butler.Butler(), "butler"), Worker(config, agents.Checker(), "agent"),
+                         # 管家群里你发的话要尽快回，单独一个短间隔的检查。
+                         Worker(config, butler.chat_once, "butler-chat", interval=5)]
 
     def start(self) -> None:
         # 同一个 deck 目录只允许一个监听：否则平台监听会重复开，起草器启动时还会把另一进程正在起草的结果标为未知。
@@ -67,14 +70,14 @@ class Watcher:
         self._lock = lock
         self._thread = threading.Thread(target=self._loop, name="deck-watch", daemon=True)
         self._thread.start()
-        self._reminders.start()
-        self._replies.start()
+        for worker in self._workers:
+            worker.start()
 
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
-        self._reminders.stop()
-        self._replies.stop()
+        for worker in self._workers:
+            worker.stop()
         for stream in self._streams.values():
             stream.stop()
         if self._thread:

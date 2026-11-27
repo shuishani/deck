@@ -38,12 +38,12 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--drlee", help="drlee 可执行文件路径")
     p.set_defaults(run=_init)
 
-    ai_commands = sub.add_parser("ai", help="模型设置、助理和待审核草稿，不自动发送").add_subparsers(required=True)
+    ai_commands = sub.add_parser("ai", help="模型设置、管家和待审核草稿，不自动发送").add_subparsers(required=True)
     p = ai_commands.add_parser("configure", help="用 JSON 修改模型配置，密钥存在 macOS 钥匙串，这里只填条目名")
     p.add_argument("values")
     p.add_argument("--approve-endpoint", action="store_true", help="在本机批准当前接口地址；本机以外的地址都须批准后才能调用")
     p.set_defaults(run=_ai_configure)
-    p = ai_commands.add_parser("ask", help="向助理提问（和网页助理是同一个对话）；修改和发送只列出，须在网页确认")
+    p = ai_commands.add_parser("ask", help="向管家提问（和网页上的管家是同一个对话）；修改和发送只列出，须在网页确认")
     p.add_argument("question")
     p.add_argument("--new", action="store_true", help="开始新一轮，不沿用之前的对话")
     p.set_defaults(run=_ai_ask)
@@ -125,9 +125,9 @@ def _ai_ask(args) -> None:
         turn = assistant.discuss(store, config, args.question, uuid.uuid4().hex, turns[-1]["id"] if turns else None,
                                  restart=args.new)["turns"][-1]
     if turn["status"] != "done":
-        raise ValueError(turn["error"] or "助理结果未知，请稍后用 deck call assistant.read 查看")
+        raise ValueError(turn["error"] or "管家结果未知，请稍后用 deck call assistant.read 查看")
     pending = [a["summary"] for a in turn["result"]["actions"] if a["status"] == "pending"]
-    _emit(args, turn, "\n".join([turn["result"]["answer"], *(f"待确认（请在网页助理里确认）：{s}" for s in pending)]))
+    _emit(args, turn, "\n".join([turn["result"]["answer"], *(f"待确认（请在网页上的管家里确认）：{s}" for s in pending)]))
 
 
 def _ai_draft(args) -> None:

@@ -12,7 +12,7 @@ from deck.attention import attention
 @pytest.fixture
 def model(store, monkeypatch):
     monkeypatch.setattr('deck.keychain.read', lambda _: '')
-    monkeypatch.setattr('deck.notify.send', lambda *_: pytest.fail('禁止发送消息'))
+    monkeypatch.setattr('deck.notify.deliver', lambda *_: pytest.fail('禁止发送消息'))
     ai.configure(store, {'enabled': True, 'base_url': 'http://127.0.0.1:19999/v1', 'model': 'mock',
                          'api_key_keychain': '', 'max_output_tokens': 1000})
     state = {'calls': 0, 'fail': False}
@@ -60,7 +60,7 @@ def test_reply_mode_drafts_new_messages_once_and_never_retries(store, config, mo
     old = _message(store, reply, 'old', now - timedelta(hours=1))
     new = _message(store, reply, 'new', now - timedelta(minutes=5))
     _message(store, listen, 'other', now - timedelta(minutes=5))
-    # 进入自动起草档之前的消息、AI 分析档的会话都不起草。
+    # 进入自动起草档之前的消息、AI 可读档的会话都不起草。
     assert replies.pending(store, config) == [new]
     assert replies.run_once(store, config) == 1 and model['calls'] == 1
     drafts = store.reply_drafts([old, new])

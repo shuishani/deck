@@ -53,7 +53,7 @@ export interface DeckActions {
   openTaskDetail: (id: number) => void
   setPicking: (messages: Message[] | null) => void
   openSearch: () => void
-  /** 打开助理；text 为预填到输入框的问题 */
+  /** 打开管家；text 为预填到输入框的问题 */
   openAskAi: (text?: string) => void
 }
 

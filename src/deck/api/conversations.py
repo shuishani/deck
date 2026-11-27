@@ -20,7 +20,7 @@ def create_project(ctx, args):
     return {"key": key}
 
 
-@op("projects.update", "POST", r"/api/projects/(?P<project_key>[^/]+)", "write", "修改项目名称、仓库或背景（key 不能改）；background 为文本，最多 8000 字，传空清除；起草时随关联会话交给 AI 参考，助理也可查询")
+@op("projects.update", "POST", r"/api/projects/(?P<project_key>[^/]+)", "write", "修改项目名称、仓库或背景（key 不能改）；background 为文本，最多 8000 字，传空清除；起草时随关联会话交给 AI 参考，管家也可查询")
 def update_project(ctx, args):
     body = {k: v for k, v in args.items() if k != "project_key"}
     return {"project": shapes.project(actions.update_project(ctx.store, unquote(args["project_key"]), body))}
@@ -43,7 +43,7 @@ def list_conversations(ctx, args):
 
 @op("conversations.update", "POST", r"/api/conversations/settings", "write",
     "一个或多个会话一次保存设置，只改传入的项，全部成功或全部不改。mode 档位（每档包含上一档）：off 停止监听、"
-    "listen 仅监听（AI 不读）、ai AI 分析（AI 可读取，用于助理和起草）、draft 自动起草（为需回复的消息起草，"
+    "listen 仅监听（AI 不读）、ai AI 可读（AI 可读取，用于管家和起草）、draft 自动起草（为需回复的消息起草，"
     "用户确认后才发送）；rules 需回复范围：scope 为 all / mentions / keywords / off，keywords 为关键词列表；"
     "link / unlink 给这些会话加上或去掉关联项目，去掉关联不删消息、不停止监听，已有任务归属不变",
     params={"ids*": "integer[] 会话本地编号", "mode": "string off / listen / ai / draft",

@@ -100,7 +100,7 @@ export function sendsOnEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
   return event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !TOUCH
 }
 
-/** 聊天气泡，消息页和助理共用：mine 为自己发的；first 为连续几条里的第一条，带小尖角。 */
+/** 聊天气泡，消息页和管家共用：mine 为自己发的；first 为连续几条里的第一条，带小尖角。 */
 export function bubbleClass(mine: boolean, first = true) {
   return clsx(
     'min-w-0 rounded-2xl px-3 py-2',
@@ -111,7 +111,7 @@ export function bubbleClass(mine: boolean, first = true) {
 }
 export const BUBBLE_WIDTH = 'max-w-[min(40rem,82%)]'
 
-/** 发消息、问助理共用的输入框外框、输入区和发送按钮。 */
+/** 发消息、问管家共用的输入框外框、输入区和发送按钮。 */
 export const composerBoxClass =
   'rounded-xl border border-stone-200 bg-white focus-within:border-accent-500 focus-within:ring-2 focus-within:ring-accent-500/15 dark:border-stone-700 dark:bg-stone-900'
 export const composerInputClass = 'block w-full resize-none bg-transparent text-fs14 leading-[1.6] outline-none placeholder:text-stone-400'

@@ -217,3 +217,5 @@ def test_chat_lists_and_ai_flags_are_parsed_per_platform():
     # 钉钉消息里没有机器人标记：messageAiSendFlag 只表示「通过 dws 发的」，自己发的也带。
     item = {"messageId": "m", "createTime": "2026-11-09 18:43:05", "messageAiSendFlag": "DWS"}
     assert not DingTalkAdapter("dws")._message("c", item).bot
+    # 按机器人名称认出 deck 自己的消息，不算未读和需回复，免得推送或答复引出新的提醒。
+    assert DingTalkAdapter("dws")._message("c", {**item, "sender": "deck管家", "text": "#### 需回复\n\n测试"}).bot

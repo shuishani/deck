@@ -68,8 +68,13 @@ export function fullTime(iso: string) {
 const attachmentLabels = { image: '[图片]', voice: '[语音]', video: '[视频]', file: '[文件]' } as const
 
 /** 一行摘要：文字加附件类型和语音转写。 */
+/** 一行预览：去掉 Markdown 标记（加粗、删除线、代码、标题和引用符号），链接只留文字。 */
 export function summarize(message: { text: string; attachments: { kind: keyof typeof attachmentLabels; transcript: string | null }[] }) {
-  return [message.text, ...message.attachments.map((a) => attachmentLabels[a.kind] + (a.transcript ? ` ${a.transcript}` : ''))]
+  const text = message.text
+    .replace(/^ {0,3}(?:#{1,6}|>) /gm, '')
+    .replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, '$1')
+    .replace(/\*\*|__|~~|`/g, '')
+  return [text, ...message.attachments.map((a) => attachmentLabels[a.kind] + (a.transcript ? ` ${a.transcript}` : ''))]
     .filter(Boolean)
     .join(' ')
     .replace(/\s+/g, ' ')

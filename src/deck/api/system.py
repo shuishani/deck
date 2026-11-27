@@ -59,13 +59,13 @@ def ai_configure(ctx, args):
     return {"settings": ai.configure(ctx.store, args)}
 
 
-@op("assistant.read", "GET", r"/api/assistant", "read", "查看助理对话（只有一个），不调用模型")
+@op("assistant.read", "GET", r"/api/assistant", "read", "查看管家对话（只有一个），不调用模型")
 def assistant_read(ctx, args):
     return assistant.read(ctx.store)
 
 
 @op("assistant.discuss", "POST", r"/api/assistant", "write",
-    "向助理提问：助理按需查询消息、需回复和任务；要修改或发送时只生成待确认操作，不直接执行",
+    "向管家提问：管家按需查询消息、需回复和任务；要修改或发送时只生成待确认操作，不直接执行",
     params={"question*": "string 本轮问题，最多4000字", "request_id*": "string 本次请求唯一编号",
             "after": "integer 最后一轮 id，首次为空", "restart": "boolean 明确开始新一轮，不删除旧记录"})
 def assistant_discuss(ctx, args):
@@ -77,7 +77,7 @@ def assistant_discuss(ctx, args):
 
 
 @op("assistant.act", "POST", r"/api/assistant/actions", "write",
-    "确认或取消助理最新一轮里的一个待确认操作（只能由用户在网页上点）", web_only=True,
+    "确认或取消管家最新一轮里的一个待确认操作（只能由用户在网页上点）", web_only=True,
     params={"turn*": "integer 轮次 id", "index*": "integer 操作序号，从 0 开始", "confirm*": "boolean true 执行，false 取消"})
 def assistant_act(ctx, args):
     return assistant.act(ctx.store, ctx.config, ctx.adapter_for, ctx.owner, args.get("turn"), args.get("index"),

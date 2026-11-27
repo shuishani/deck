@@ -126,7 +126,7 @@ def conversation_changes(store: Store, data) -> dict:
     changes = {}
     if "mode" in data:
         if data["mode"] not in MODES:
-            raise ValueError("会话档位须为 off（停止监听）、listen（仅监听）、ai（AI 分析）或 draft（自动起草）")
+            raise ValueError("会话档位须为 off（停止监听）、listen（仅监听）、ai（AI 可读）或 draft（自动起草）")
         changes["mode"] = data["mode"]
     if "rules" in data:
         changes["rules"] = rules.validate(data["rules"])

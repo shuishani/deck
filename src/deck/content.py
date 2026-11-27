@@ -47,10 +47,20 @@ def parse(source: str, raw: dict | str, text: str) -> tuple[str, list[Attachment
 _LABELS = {"image": "[图片]", "voice": "[语音]", "video": "[视频]", "file": "[文件]"}
 
 
+_MARKUP = re.compile(r"\*\*|__|~~|`")
+_LINK = re.compile(r"\[([^\]\n]+)\]\([^)\s]+\)")
+_LINE_MARK = re.compile(r"(?m)^ {0,3}(?:#{1,6}|>) ")
+
+
+def plain(text: str) -> str:
+    """去掉 Markdown 标记（链接只留文字），压成一行。"""
+    return " ".join(_MARKUP.sub("", _LINK.sub(r"\1", _LINE_MARK.sub("", text))).split())
+
+
 def summary(source: str, raw: dict | str, text: str) -> str:
-    """一行摘要：文字，加上附件的类型标签和语音转写。"""
+    """一行摘要：去掉 Markdown 标记的文字，加上附件的类型标签和语音转写。"""
     clean, attachments = parse(source, raw, text)
-    parts = [" ".join(clean.split())]
+    parts = [plain(clean)]
     parts += [_LABELS[a.kind] + (f" {a.transcript}" if a.transcript else "") for a in attachments]
     return " ".join(p for p in parts if p)
 

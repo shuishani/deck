@@ -81,11 +81,11 @@ export function PageHeader({
           {actions}
           {aiReady && (
             <>
-              <Button onClick={() => openAskAi()} title="助理" className="max-md:hidden">
+              <Button onClick={() => openAskAi()} title="管家" className="max-md:hidden">
                 <Sparkles className="size-3.5" />
-                助理
+                管家
               </Button>
-              <button onClick={() => openAskAi()} className={clsx(iconButton, 'md:hidden')} aria-label="助理">
+              <button onClick={() => openAskAi()} className={clsx(iconButton, 'md:hidden')} aria-label="管家">
                 <Sparkles className="size-4" />
               </button>
             </>
