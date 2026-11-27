@@ -236,6 +236,13 @@ def test_butler_group_chat_answers_and_confirms_like_the_web(store, config, mode
     assert butler.chat_once(store, config) == 2
     assert replies[1] == '已执行 · 运维：档位 仅监听 → AI 可读' and replies[2] == '最新一轮没有第 1 个待确认操作。'
     assert store.conversation(ops)['mode'] == 'ai'
+    # 管家群回复「允许」「拒绝」处理 agent 权限请求。
+    task = actions.add_task(store, {'title': '导出失败', 'project': 'mx'})
+    run_id = store.add_agent_run(task['id'], 'ai')
+    perm_id = store.add_agent_permission(run_id, task['id'], 'Bash', 'uv run pytest', '{}')
+    say(family, 'allow', '允许')
+    assert butler.chat_once(store, config) == 1
+    assert store.agent_permission(perm_id)['status'] == 'allowed' and '已允许' in replies[-1]
     # 回复失败：记日志，不重发。
     monkeypatch.setattr('deck.notify.reply', lambda _text: (_ for _ in ()).throw(ValueError('钉钉拒绝了这条消息')))
     say(family, 'no', '取消')

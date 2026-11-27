@@ -56,11 +56,17 @@ def attention_list(ctx, args):
 
 @op("messages.get", "GET", r"/api/messages/(?P<id>\d+)", "read", "单条消息", params={"id*": "integer 消息 id"})
 def get_message(ctx, args):
+    from .. import ai
     row = ctx.store.message(int(args["id"]))
     if not row:
         raise not_found("原消息已不在本地（可能已过保留期限）")
     items = {a.message["id"]: a for a in attention(ctx.store, ctx.config, message=row["id"])}
-    return {"message": shapes.messages(ctx.store, [row], items)[0]}
+    shaped = shapes.messages(ctx.store, [row], items)[0]
+    if not shaped["reply_draft"] and ai.readable(row["conversation_mode"]):
+        draft = ctx.store.reply_drafts([row["id"]]).get(row["id"])
+        if draft:
+            shaped["reply_draft"] = {k: draft[k] for k in ("status", "text", "error")}
+    return {"message": shaped}
 
 
 @op("messages.viewed", "POST", r"/api/messages/(?P<id>\d+)/viewed", "write",

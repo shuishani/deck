@@ -43,6 +43,15 @@ export interface AgentRun {
   finished_at: string | null
 }
 
+export interface AgentDiff {
+  branch: string | null
+  worktree_exists: boolean
+  commits: string[]
+  stat: string
+  patch: string
+  truncated: boolean
+}
+
 export type TaskInput = Partial<Pick<Task, 'title' | 'description' | 'resolution' | 'project' | 'status' | 'priority' | 'due'>> & {
   source_message_id?: number
 }
@@ -361,10 +370,11 @@ export interface AssistantTurn {
 }
 
 /** 管家在后台做的事：建或挂任务、交给 agent 的运行；at 为发生（或跑完）的时间。 */
-export type AssistantActivity = { at: string; task_id: number; title: string } & (
-  | { kind: 'butler'; action: 'create' | 'attach'; conversation: string; reason: string | null }
-  | { kind: 'agent'; status: AgentRun['status']; branch: string | null; commits: number | null; by: 'me' | 'ai'; headline: string | null; error: string | null }
-)
+export type AssistantActivity =
+  | { at: string; kind: 'butler'; action: 'create' | 'attach'; task_id: number; title: string; conversation: string; reason: string | null }
+  | { at: string; kind: 'butler'; action: 'reply' | 'clarify'; message_id: number; conversation_id: number; conversation: string; draft: string | null; reason: string | null }
+  | { at: string; kind: 'agent'; task_id: number; title: string; status: AgentRun['status']; branch: string | null; commits: number | null; by: 'me' | 'ai'; headline: string | null; error: string | null }
+  | { at: string; kind: 'permission'; id: number; task_id: number; title: string; tool: string; summary: string; status: 'pending' | 'allowed' | 'denied' | 'expired' }
 
 export interface AssistantView {
   turns: AssistantTurn[]
@@ -584,6 +594,8 @@ export const api = {
   removeTask: (id: number) => request<unknown>('DELETE', `/tasks/${id}`),
   task: (id: number) => request<{ task: Task; messages: Message[]; missing: number[]; agent_runs: AgentRun[] }>('GET', `/tasks/${id}`),
   startAgent: (id: number) => request<{ task: Task; agent_runs: AgentRun[] }>('POST', `/tasks/${id}/agent`),
+  agentDiff: (id: number) => request<AgentDiff>('GET', `/tasks/${id}/agent/diff`),
+  cleanupAgentWorktree: (id: number) => request<{ removed: boolean }>('POST', `/tasks/${id}/agent/cleanup`),
   linkTaskMessages: (id: number, messages: number[]) =>
     request<{ task: Task }>('POST', `/tasks/${id}/messages`, { message_ids: messages }),
   unlinkTaskMessage: (id: number, message: number) => request<{ task: Task }>('DELETE', `/tasks/${id}/messages/${message}`),
@@ -605,6 +617,9 @@ export const api = {
   /** 确认或取消最新一轮里的一个待确认操作。 */
   actAssistant: (turn: number, index: number, confirm: boolean) =>
     request<AssistantView>('POST', '/assistant/actions', { turn, index, confirm }),
+  /** 允许或拒绝 agent 运行中途的一次权限请求。 */
+  decideAgentPermission: (id: number, allow: boolean) =>
+    request<AssistantView>('POST', `/agents/permissions/${id}`, { allow }),
   draftAi: (body: { message_id: number; instruction?: string }, signal?: AbortSignal) =>
     request<AiDraft>('POST', '/ai/draft', body, signal),
   log: ({ failed, noise, ...rest }: LogQuery = {}) =>

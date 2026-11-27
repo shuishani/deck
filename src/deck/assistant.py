@@ -96,16 +96,26 @@ def _clip(text: str, limit: int = 200) -> str:
 
 
 def activity(store: Store, limit: int = ACTIVITY_LIMIT) -> list[dict]:
-    """后台记录：管家建或挂的任务、交给 agent 的运行，按时间从旧到新，取最近 limit 条。"""
+    """后台记录：管家建或挂的任务、起草的代答/追问、交给 agent 的运行，按时间从旧到新，取最近 limit 条。"""
     titles = {row["id"]: row["title"] for row in store.tasks()}
-    events = [{"kind": "butler", "at": row["created_at"], "action": row["action"], "task_id": row["task"],
-               "title": row["title"], "conversation": row["conversation"], "reason": row["reason"]}
-              for row in reversed(store.butler_actions(limit))]
+    events = []
+    for row in reversed(store.butler_actions(limit)):
+        if row["action"] in ("reply", "clarify"):
+            events.append({"kind": "butler", "at": row["created_at"], "action": row["action"],
+                           "message_id": row["message_id"], "conversation_id": row["conversation_id"],
+                           "conversation": row["conversation"], "draft": row["draft"], "reason": row["reason"]})
+        else:
+            events.append({"kind": "butler", "at": row["created_at"], "action": row["action"], "task_id": row["task"],
+                           "title": row["title"], "conversation": row["conversation"], "reason": row["reason"]})
     events += [{"kind": "agent", "at": run["finished_at"] or run["started_at"], "status": run["status"],
                 "task_id": run["task"], "title": titles[run["task"]], "branch": run["branch"], "commits": run["commits"],
                 "by": run["created_by"], "headline": agents.headline(run["summary"]) if run["summary"] else None,
                 "error": run["error"]}
                for run in reversed(store.agent_runs()[:limit]) if run["task"] in titles]
+    events += [{"kind": "permission", "at": perm["created_at"], "id": perm["id"], "task_id": perm["task"],
+                "title": titles[perm["task"]], "tool": perm["tool"], "summary": perm["summary"],
+                "status": perm["status"]}
+               for perm in reversed(store.agent_permissions(limit=limit)) if perm["task"] in titles]
     return sorted(events, key=lambda event: event["at"])[-limit:]
 
 
@@ -215,8 +225,15 @@ class _Run:
 
     def background_activity(self) -> dict:
         readable = self._readable_tasks()
-        events = [{**event, "at": _local(event["at"])} for event in activity(self.store) if event["task_id"] in readable]
-        self.tasks.update(event["task_id"] for event in events)
+        events = []
+        for event in activity(self.store):
+            if "task_id" in event:
+                if event["task_id"] in readable:
+                    self.tasks.add(event["task_id"])
+                    events.append({**event, "at": _local(event["at"])})
+            elif ai.readable_message(self.store, event["message_id"]):
+                self.messages.add(event["message_id"])
+                events.append({**event, "at": _local(event["at"])})
         return {"activity": events}
 
     # --- 待确认操作：只校验并记下，用户确认后才执行 ---
@@ -391,8 +408,8 @@ TOOLS: dict[str, tuple[str, dict[str, str]]] = {
                    {"project": "string 项目 key", "status": "string 状态", "query": "string 标题或描述包含"}),
     "get_task": ("任务详情，含关联的消息", {"task_id*": "integer 任务编号"}),
     "list_projects": ("项目列表：key、名称、背景、关联会话数、未完成任务数", {}),
-    "background_activity": ("你在后台做过的事，从旧到新：新建或挂到已有任务（含来源会话和理由）、交给 agent 的运行"
-                            "（状态、分支、提交数、结论或错误）", {}),
+    "background_activity": ("你在后台做过的事，从旧到新：新建或挂到已有任务（含来源会话和理由）、起草的建议代答或追问"
+                            "（含会话编号、消息编号和草稿正文）、交给 agent 的运行（状态、分支、提交数、结论或错误）", {}),
     "propose_create_task": ("生成「新建任务」待确认操作。没给 project 时按来源会话的关联推断，推断不出则不指定；不确定项目先问用户",
                             {"title*": "string 标题", "description": "string 描述", "project": "string 项目 key",
                              "priority": "string urgent/high/medium/low，默认 medium", "due": "string 截止日期 YYYY-MM-DD",

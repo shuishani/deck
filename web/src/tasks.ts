@@ -64,13 +64,15 @@ export function useTaskReply() {
     if (!task.source) return
     try {
       const { message } = await api.message(task.source.message_id)
+      const drafted = message.reply_draft?.status === 'done' && message.reply_draft.text
       openReply({
         conversation: message.conversation_id,
         replyTo: message,
         handle: message.is_me ? undefined : message.id,
-        initialText: progressText(task),
+        initialText: drafted || progressText(task),
+        ai: !!drafted,
       })
-      toast('已填入进展说明，修改后发送，发送前仍会预览确认', 'info')
+      toast(drafted ? '已填入 AI 进展草稿，核对后再发送' : '已填入进展说明，修改后发送，发送前仍会预览确认', 'info')
     } catch (err) {
       toast(errorText(err), 'error')
     }

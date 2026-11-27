@@ -100,8 +100,9 @@ class Store:
         "assistant": (
             "SELECT (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) || ':' || IFNULL(group_concat(status), '') FROM assistant_turns),"
             " (SELECT IFNULL(result, '') FROM assistant_turns ORDER BY id DESC LIMIT 1),"
-            " (SELECT COUNT(*) || ':' || IFNULL(MAX(message), 0) FROM butler_reviews WHERE action IN ('create', 'attach')),"
-            " (SELECT COUNT(*) || ':' || IFNULL(group_concat(id || ':' || status || ':' || IFNULL(finished_at, '')), '') FROM agent_runs)"),
+            " (SELECT COUNT(*) || ':' || IFNULL(MAX(message), 0) FROM butler_reviews WHERE action IN ('create', 'attach', 'reply', 'clarify')),"
+            " (SELECT COUNT(*) || ':' || IFNULL(group_concat(id || ':' || status || ':' || IFNULL(finished_at, '')), '') FROM agent_runs),"
+            " (SELECT COUNT(*) || ':' || IFNULL(group_concat(id || ':' || status), '') FROM agent_permissions)"),
     }
 
     def versions(self) -> dict[str, str]:
@@ -628,6 +629,16 @@ class Store:
             self.db.execute("UPDATE reply_drafts SET status = ?, text = ?, error = ? WHERE message = ? AND status = 'running'",
                             ("done" if error is None else "failed", text, error, message))
 
+    def save_reply_draft(self, message: int, text: str) -> None:
+        """保存管家生成的建议代答或追问草稿；已有进行中的起草时不覆盖。"""
+        with self.db:
+            self.db.execute(
+                "INSERT INTO reply_drafts (message, status, text, error, created_at) VALUES (?, 'done', ?, NULL, ?)"
+                " ON CONFLICT(message) DO UPDATE SET status = 'done', text = excluded.text, error = NULL"
+                " WHERE status != 'running'",
+                (message, text, _now()),
+            )
+
     def abandon_reply_drafts(self) -> None:
         """上次进程中断时仍在起草的，结果未知，不再重试。"""
         with self.db:
@@ -664,11 +675,14 @@ class Store:
             (since, bot_name)).fetchall()
 
     def butler_actions(self, limit: int) -> list[sqlite3.Row]:
-        """管家建过或挂过的任务，新的在前；带来源会话名和任务标题。"""
+        """管家建过、挂过的任务和起草过的代答/追问，新的在前；带来源会话和草稿。"""
         return self.db.execute(
-            "SELECT r.created_at, r.action, r.task, r.reason, c.name AS conversation, t.title"
+            "SELECT r.created_at, r.action, r.task, r.reason, r.message AS message_id,"
+            " m.conversation AS conversation_id, c.name AS conversation, t.title, d.text AS draft"
             " FROM butler_reviews r JOIN messages m ON m.id = r.message JOIN conversations c ON c.id = m.conversation"
-            " JOIN tasks t ON t.id = r.task WHERE r.status = 'done' AND r.action IN ('attach', 'create')"
+            " LEFT JOIN tasks t ON t.id = r.task LEFT JOIN reply_drafts d ON d.message = r.message"
+            " WHERE r.status = 'done' AND ((r.action IN ('attach', 'create') AND t.id IS NOT NULL)"
+            " OR r.action IN ('reply', 'clarify'))"
             " ORDER BY r.created_at DESC, r.message DESC LIMIT ?", (limit,)).fetchall()
 
     def abandon_butler_reviews(self) -> None:
@@ -694,6 +708,9 @@ class Store:
                                    " WHERE id = ? AND status IN ('starting', 'running')",
                                    (status, commits, summary, error, _now(), id)).rowcount > 0
 
+    def agent_run(self, id: int) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM agent_runs WHERE id = ?", (id,)).fetchone()
+
     def agent_runs(self, task: int | None = None, status: tuple[str, ...] = ()) -> list[sqlite3.Row]:
         """新的在前。"""
         where, params = [], []
@@ -705,6 +722,41 @@ class Store:
             params.extend(status)
         return self.db.execute("SELECT * FROM agent_runs" + (" WHERE " + " AND ".join(where) if where else "")
                                + " ORDER BY id DESC", params).fetchall()
+
+    def add_agent_permission(self, run: int, task: int, tool: str, summary: str, detail: str) -> int:
+        with self.db:
+            return self.db.execute(
+                "INSERT INTO agent_permissions (run, task, tool, summary, detail, status, created_at)"
+                " VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+                (run, task, tool, summary, detail, _now())).lastrowid
+
+    def agent_permission(self, id: int) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM agent_permissions WHERE id = ?", (id,)).fetchone()
+
+    def agent_permissions(self, *, run: int | None = None, status: str | None = None, limit: int = 30) -> list[sqlite3.Row]:
+        """新的在前。"""
+        where, params = [], []
+        if run is not None:
+            where.append("run = ?")
+            params.append(run)
+        if status is not None:
+            where.append("status = ?")
+            params.append(status)
+        return self.db.execute(
+            "SELECT * FROM agent_permissions" + (" WHERE " + " AND ".join(where) if where else "")
+            + " ORDER BY id DESC LIMIT ?", [*params, limit]).fetchall()
+
+    def decide_agent_permission(self, id: int, status: str) -> bool:
+        with self.db:
+            return self.db.execute(
+                "UPDATE agent_permissions SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
+                (status, _now(), id)).rowcount > 0
+
+    def expire_agent_permissions(self, run: int) -> None:
+        with self.db:
+            self.db.execute(
+                "UPDATE agent_permissions SET status = 'expired', decided_at = ? WHERE run = ? AND status = 'pending'",
+                (_now(), run))
 
     # --- 提醒投递 ---
 

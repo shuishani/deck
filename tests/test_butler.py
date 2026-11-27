@@ -23,9 +23,9 @@ def model(store, monkeypatch):
             raise reply
         return {'choices': [{'message': {'content': reply}, 'finish_reason': 'stop'}], 'usage': {}}
 
-    def start(_store, _config, task_id, actor):
-        state['started'].append((task_id, actor))
-        return {'branch': f'deck/task-{task_id}-1'}
+    def start(_store, _config, task_id, actor, *, follow_up=None):
+        state['started'].append((task_id, actor, follow_up))
+        return {'branch': f'deck/task-{task_id}'}
     monkeypatch.setattr(ai, '_complete', complete)
     monkeypatch.setattr('deck.notify.announce', lambda _store, kind, title, text: state['announced'].append((kind, text)))
     monkeypatch.setattr('deck.agents.start', start)
@@ -74,21 +74,25 @@ def test_creates_a_task_dispatches_code_work_and_attaches_follow_ups(store, conf
     assert butler.run_once(store, config) == 1
     [task] = store.tasks()
     assert (task['title'], task['project'], task['priority'], task['created_by']) == ('登录页白屏', 'mx', 'high', 'ai')
-    assert store.task_message_ids(task['id']) == [first] and model['started'] == [(task['id'], 'ai')]
+    assert store.task_message_ids(task['id']) == [first] and model['started'] == [(task['id'], 'ai', None)]
     assert model['announced'][0][0] == 'task' and 'deck/task-' in model['announced'][0][1]
-    # 后续消息：已有任务出现在上下文里，管家把它挂上去，不重复建。
+    # 模拟已有一次完成的 agent 运行：后续消息挂到任务时自动唤醒原 agent 并带上补充消息。
+    run_id = store.add_agent_run(task['id'], 'ai')
+    store.finish_agent_run(run_id, 'done', commits=1, summary='已修复')
     follow = _ask(store, conversation, 'again', 1, '刷新也不行')
     model['replies'] = [json.dumps({'action': 'attach', 'task_id': str(task['id']), 'reason': '同一件事'})]
     assert butler.run_once(store, config) == 1
     assert len(store.tasks()) == 1 and follow in store.task_message_ids(task['id'])
     assert any(ref['kind'] == 'task' and ref['id'] == task['id'] for ref in model['sent'][-1]['context'])
-    assert '挂到任务「登录页白屏」' in model['announced'][-1][1] and len(model['started']) == 1
-    # 建和挂都显示在管家对话里，带理由；后台记录不算一轮。
+    assert '挂到任务「登录页白屏」' in model['announced'][-1][1] and '唤醒原 agent' in model['announced'][-1][1]
+    assert model['started'][-1] == (task['id'], 'ai', [follow])
+    # 建、挂和 agent 运行都显示在管家对话里，带理由；后台记录不算一轮。
     view = assistant.read(store)
-    assert view['turns'] == [] and [(e['kind'], e['action'], e['task_id'], e['reason']) for e in view['activity']] == [
-        ('butler', 'create', task['id'], '明确故障'), ('butler', 'attach', task['id'], '同一件事')]
+    butler_events = [e for e in view['activity'] if e['kind'] == 'butler']
+    assert view['turns'] == [] and [(e['action'], e['task_id'], e['reason']) for e in butler_events] == [
+        ('create', task['id'], '明确故障'), ('attach', task['id'], '同一件事')]
     # 对话里问起时，管家用工具查这些记录。
-    assert [e['task_id'] for e in assistant._Run(store, config).background_activity()['activity']] == [task['id']] * 2
+    assert [e['task_id'] for e in assistant._Run(store, config).background_activity()['activity']] == [task['id']] * 3
 
 
 def test_bad_answers_fail_visibly_and_are_never_retried(store, config, model):
@@ -108,6 +112,24 @@ def test_bad_answers_fail_visibly_and_are_never_retried(store, config, model):
     ai.configure(store, {'enabled': False})
     _ask(store, _direct(store, 'dm-y'), 'y', 30)
     assert butler.run_once(store, config) == 0
+
+
+def test_reply_and_clarify_draft_without_auto_sending(store, config, model):
+    store.set_setting('notify', {'wait': {'work': 0, 'off': 0}})
+    conversation = _direct(store, 'dm-reply')
+    first = _ask(store, conversation, 'q1', 30, '测试环境地址是多少？')
+    model['replies'] = [json.dumps({'action': 'reply', 'reply': '测试环境地址是 https://test.example.com [M1]。', 'reason': '可直接回答'})]
+    assert butler.run_once(store, config) == 1
+    assert store.tasks() == [] and store.reply_drafts([first])[first]['text'] == '测试环境地址是 https://test.example.com。'
+    assert '#### 建议代答' in model['announced'][0][1] and '未自动发送' in model['announced'][0][1]
+    second = _ask(store, conversation, 'q2', 1, '页面有点卡，帮忙看下')
+    model['replies'] = [json.dumps({'action': 'clarify', 'reply': '请问具体是哪个页面、做什么操作时卡？', 'reason': '缺少复现信息'})]
+    assert butler.run_once(store, config) == 1
+    assert store.tasks() == [] and store.reply_drafts([second])[second]['text'] == '请问具体是哪个页面、做什么操作时卡？'
+    assert '#### 建议追问' in model['announced'][1][1]
+    # 代答和追问都进入管家后台记录，供网页展示和管家工具查询。
+    activity = assistant._Run(store, config).background_activity()['activity']
+    assert [(e['action'], e['message_id']) for e in activity] == [('reply', first), ('clarify', second)]
 
 
 def test_a_task_without_a_unique_project_is_created_but_not_dispatched(store, config, model, monkeypatch):

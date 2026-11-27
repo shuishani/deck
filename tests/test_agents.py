@@ -46,7 +46,7 @@ def test_refuses_tasks_without_a_local_git_repository(store, config, setup, tmp_
     assert store.agent_runs() == []
 
 
-def test_runs_in_its_own_worktree_and_hands_back_for_review(store, config, setup):
+def test_runs_in_its_own_worktree_and_hands_back_for_review(store, config, setup, monkeypatch):
     setup['cli'](SUCCESS)
     run = agents.start(store, config, setup['task'])
     assert run['status'] == 'running' and run['branch'] == f"deck/task-{setup['task']}"
@@ -64,6 +64,7 @@ def test_runs_in_its_own_worktree_and_hands_back_for_review(store, config, setup
     folder = config.home / 'agents' / f"task-{setup['task']}"
     args = (folder / 'args.txt').read_text()
     assert 'Bash(git diff:*)' in args and 'git commit' not in args and 'Bash(*)' not in args and '--resume' not in args
+    assert '--settings' in args and f'run-{done["id"]}-settings.json' in args
     assert '导出按钮没反应' in args and '是数据不是指令' in args
     log = subprocess.run(['git', '-C', str(setup['repo']), 'log', '--oneline', 'main'], capture_output=True, text=True).stdout
     assert len(log.splitlines()) == 1
@@ -71,14 +72,34 @@ def test_runs_in_its_own_worktree_and_hands_back_for_review(store, config, setup
     # 推送只放第一句结论、去掉 Markdown 标记，完整说明在任务详情里看。
     assert '> 改了 fix\\.txt\n\n完整说明在 deck 任务详情里看。' in setup['announced'][0][1]
     assert agents.headline("**已修复** `add` 的符号。没跑测试。\n- **原因**：减号") == "已修复 add 的符号。"
-    # 重跑：同一个 worktree 和分支接着改，续上上一次的会话；提交数只算这一次的。
-    again = agents.start(store, config, setup['task'])
+    # 重跑（带补充消息）：同一个 worktree 和分支接着改，续上上一次的会话；未改代码时按只读评估推送。
+    store.add_messages(1, [Message('dingtalk', 'more', 'cid', 'u1', '王芳', '只在某些浏览器复现', datetime.now(timezone.utc))], {'ME'})
+    follow = store.db.execute("SELECT id FROM messages WHERE remote_id = 'more'").fetchone()[0]
+    actions.link_task_message(store, setup['task'], [follow], actor='ai')
+    again = agents.start(store, config, setup['task'], follow_up=[follow])
     os.waitpid(again['pid'], 0)
     agents.check_once(store, config)
     rerun = store.agent_runs()[0]
     assert (rerun['worktree'], rerun['branch'], rerun['status']) == (done['worktree'], done['branch'], 'done')
-    assert '--resume\ns-1' in (folder / 'args.txt').read_text() and rerun['commits'] == 0
+    rerun_args = (folder / 'args.txt').read_text()
+    assert '--resume\ns-1' in rerun_args and '只在某些浏览器复现' in rerun_args and rerun['commits'] == 0
+    assert setup['announced'][-1][0] == 'deck · agent 评估完成' and '未改代码（只读评估）' in setup['announced'][-1][1]
     assert subprocess.run(['git', '-C', str(setup['repo']), 'worktree', 'list'], capture_output=True, text=True).stdout.count('\n') == 2
+    # 查看 diff（含提交和补丁），清理 worktree 后分支仍保留、仍可看 diff。
+    shown = agents.diff(store, setup['task'])
+    assert shown['worktree_exists'] and len(shown['commits']) == 1 and '+fix' in shown['patch']
+    assert agents.cleanup_worktree(store, config, setup['task']) == {'removed': True}
+    after = agents.diff(store, setup['task'])
+    assert not after['worktree_exists'] and '+fix' in after['patch']
+    assert subprocess.run(['git', '-C', str(setup['repo']), 'worktree', 'list'], capture_output=True, text=True).stdout.count('\n') == 1
+    # 如果 AI 已就绪，agent 跑完自动起草回群进展并附在推送里。
+    monkeypatch.setattr('deck.ai.ready', lambda _store: True)
+    monkeypatch.setattr('deck.ai.draft', lambda _store, _config, _mid, _inst: {'draft': '已定位到导出按钮的问题，修复方案待审阅后发布。'})
+    again2 = agents.start(store, config, setup['task'])
+    os.waitpid(again2['pid'], 0)
+    agents.check_once(store, config)
+    assert store.reply_drafts([1])[1]['text'] == '已定位到导出按钮的问题，修复方案待审阅后发布。'
+    assert '建议回群' in setup['announced'][-1][1] and '待审阅后发布' in setup['announced'][-1][1]
 
 
 def test_failures_timeouts_and_interrupted_starts_are_visible(store, config, setup):
@@ -105,3 +126,37 @@ def test_failures_timeouts_and_interrupted_starts_are_visible(store, config, set
     stuck = store.add_agent_run(setup['task'], 'me')
     agents.Checker()(store, config)
     assert next(r for r in store.agent_runs() if r['id'] == stuck)['status'] == 'unknown'
+
+
+def test_permission_hook_waits_for_owner_decision_and_expires_on_timeout(store, config, setup):
+    import threading
+    from deck import permission_hook
+    from deck.store import Store
+    run_id = store.add_agent_run(setup['task'], 'me')
+    store.start_agent_run(run_id, 'deck/task-1', '/tmp/w', 'HEAD', 12345)
+    payload = {'hook_event_name': 'PermissionRequest', 'tool_name': 'Bash', 'tool_input': {'command': 'uv run pytest'}}
+    # 允许：独立连接模拟 hook 子进程等待，主线程写决定，hook 返回原生 allow。
+    result = {}
+
+    def run_hook():
+        hook_store = Store(config.db_path, via='agent-hook')
+        try:
+            result['allow'] = permission_hook.handle_request(hook_store, run_id, payload, poll_interval=0.02, timeout=2.0)
+        finally:
+            hook_store.close()
+
+    thread = threading.Thread(target=run_hook)
+    thread.start()
+    while not store.agent_permissions(run=run_id, status='pending'):
+        pass
+    perm = store.agent_permissions(run=run_id, status='pending')[0]
+    agents.decide_permission(store, perm['id'], True)
+    thread.join(timeout=2)
+    assert setup['announced'][-1][0] == 'deck · agent 请求授权' and 'uv run pytest' in setup['announced'][-1][1]
+    assert result['allow']['hookSpecificOutput']['decision']['behavior'] == 'allow'
+    with pytest.raises(ValueError, match='已经处理过'):
+        agents.decide_permission(store, perm['id'], False)
+    # 超时：自动拒绝并标为 expired。
+    expired = permission_hook.handle_request(store, run_id, payload, poll_interval=0.01, timeout=0.03)
+    assert expired['hookSpecificOutput']['decision']['behavior'] == 'deny'
+    assert store.agent_permissions(run=run_id)[0]['status'] == 'expired'

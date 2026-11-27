@@ -20,15 +20,23 @@ PER_ROUND = 3
 # 管家群里只答最近这段时间发的话：deck 停过一阵再启动时，不补答早先的话。
 CHAT_WINDOW = timedelta(minutes=10)
 _COMMAND = re.compile(r"(确认|取消)\s*(\d+)?")
+_PERM_COMMAND = re.compile(r"(允许|拒绝)\s*(\d+)?")
 _RESTART = "新一轮"
-PROMPT = ("你是 deck 管家，替用户判断一段超时未回的会话消息里有没有需要跟进的事。" + ai.SAFETY_PROMPT +
+PROMPT = ("你是 deck 管家，替用户判断一段超时未回的会话消息该怎么处理。" + ai.SAFETY_PROMPT +
           "thread 是这段需回复的消息编号；context 里有会话最近的消息、相关的未完成任务和项目背景。"
-          "闲聊、问候、通知、能直接回答的普通问题选 none；和某个未完成任务说的是同一件事选 attach；"
-          "明确的故障、需求或要有人动手处理的事选 create。needs_code 只在明确是软件缺陷或要改代码实现时为 true。"
+          "纯闲聊、问候、通知、不需要回复也不需要跟进选 none；"
+          "不需要建任务、能根据已有上下文/项目背景/任务直接回答的普通问题或进度询问选 reply，并在 reply 里写出回复正文；"
+          "对方提了故障或需求但缺少关键信息（复现步骤、期望结果、具体页面或范围）、现在建任务容易猜错时选 clarify，并在 reply 里写 1～2 个最关键的追问；"
+          "和某个未完成任务说的是同一件事选 attach；"
+          "信息明确的故障、需求或要有人动手处理的事选 create。needs_code 只在明确是软件缺陷或要改代码实现时为 true。"
           "判断是不是同一件事，按项目、具体事项、提出人和原消息核对；同一人在同一会话提的新问题也要单独建。"
           "description 写清问题、期望结果和关键范围，沿用对方原话，不要改写成你的方案。"
+          "写 reply 时直接回答对方关心的事，用对方熟悉的词；只说已核实的进度、有用的下一步，或一句需要对方回答的问题；"
+          "不复述对方原话，不写模板回执和内部任务编号，不带 [M编号] 等引用标记；不知道就不要编造。"
           "只输出一个 JSON 对象，不要其他文字："
-          '{"action": "none" | "attach" | "create", "task_id": 已有任务编号（attach 时）, '
+          '{"action": "none" | "reply" | "clarify" | "attach" | "create", '
+          '"reply": 给对方的建议回复或追问（reply / clarify 时）, '
+          '"task_id": 已有任务编号（attach 时）, '
           '"title": 任务标题（create 时，30 字以内）, "description": 问题描述（create 时，沿用对方原话的要点）, '
           '"priority": "urgent" | "high" | "medium" | "low", "needs_code": true | false, "reason": 一句话理由}')
 
@@ -70,8 +78,11 @@ def _parse(text: str, tasks: dict[int, dict]) -> dict:
         data = json.loads(match.group(0)) if match else None
     except json.JSONDecodeError:
         data = None
-    if not isinstance(data, dict) or data.get("action") not in ("none", "attach", "create"):
+    if not isinstance(data, dict) or data.get("action") not in ("none", "reply", "clarify", "attach", "create"):
         raise ValueError("管家返回的格式无效")
+    reply_text = re.sub(r"\s*\[[MT]\d+\]", "", str(data.get("reply") or "")).strip()[:2000]
+    if data["action"] in ("reply", "clarify") and not reply_text:
+        raise ValueError("管家没有给出回复内容")
     if data["action"] == "attach":
         try:
             data["task_id"] = int(data.get("task_id"))
@@ -81,23 +92,44 @@ def _parse(text: str, tasks: dict[int, dict]) -> dict:
             raise ValueError("管家选的任务不存在或已完成")
     if data["action"] == "create" and not (isinstance(data.get("title"), str) and data["title"].strip()):
         raise ValueError("管家没有给出任务标题")
-    return {"action": data["action"], "task_id": data.get("task_id"),
+    return {"action": data["action"], "reply": reply_text, "task_id": data.get("task_id"),
             "title": str(data.get("title") or "").strip()[:100], "description": str(data.get("description") or "")[:8000],
             "priority": data.get("priority") if data.get("priority") in PRIORITIES else "medium",
             "needs_code": data.get("needs_code") is True, "reason": str(data.get("reason") or "")[:200]}
 
 
 def apply(store: Store, config: Config, thread: Thread, decision: dict) -> int | None:
-    """执行判断，返回相关任务编号；建任务和挂消息都推送，需要改代码的交给 agent。"""
+    """执行判断，返回相关任务编号；代答和追问只存草稿并推送，不自动发送。"""
     ids = [item.message["id"] for item in thread.items]
     row = thread.latest.message
     where = notify.origin(row)
     if decision["action"] == "none":
         return None
+    if decision["action"] in ("reply", "clarify"):
+        store.save_reply_draft(row["id"], decision["reply"])
+        title = "建议代答" if decision["action"] == "reply" else "建议追问"
+        hint = ("未自动发送；在 deck 点「使用草稿」，或在这里让我发出去即可确认发送。"
+                if decision["action"] == "reply"
+                else "需求信息还不完整，未建任务也未自动发送；确认后可发给对方。")
+        notify.announce(store, "task", f"deck · 管家{title}",
+                        f"#### {title}\n\n{where}\n\n> {notify.escape(decision['reply'], 400)}\n\n{hint}")
+        return None
     if decision["action"] == "attach":
+        existing = set(store.task_message_ids(decision["task_id"]))
+        added = [id for id in ids if id not in existing]
         task = actions.link_task_message(store, decision["task_id"], ids, actor="ai")
+        resumed = ""
+        if added and store.agent_runs(task["id"]):
+            if store.agent_runs(task["id"], ("starting", "running")):
+                resumed = "\n\nagent 正在处理这个任务，本轮结束后可再重跑。"
+            else:
+                try:
+                    run = agents.start(store, config, task["id"], actor="ai", follow_up=added)
+                    resumed = f"\n\n已唤醒原 agent 继续跟进，分支 `{run['branch']}`。"
+                except ValueError as error:
+                    resumed = f"\n\n没能唤醒原 agent：{notify.escape(str(error), 200)}"
         notify.announce(store, "task", "deck · 管家跟进",
-                        f"#### 跟进已有任务\n\n{where}\n\n新消息已挂到任务「{notify.escape(task['title'], 80)}」。")
+                        f"#### 跟进已有任务\n\n{where}\n\n新消息已挂到任务「{notify.escape(task['title'], 80)}」。{resumed}")
         return task["id"]
     task = actions.add_task(store, {"title": decision["title"], "description": decision["description"],
                                     "priority": decision["priority"], "source_message_id": ids[0],
@@ -212,6 +244,22 @@ def _act(store: Store, config: Config, confirm: bool, number: int | None) -> str
     return lines[0] if len(lines) == 1 else "\n".join(f"{index + 1}. {line}" for index, line in zip(chosen, lines))
 
 
+def _decide_permission(store: Store, allow: bool, number: int | None) -> str:
+    """处理 agent 的待授权请求：默认最新一条，也可按编号指定。"""
+    pending = store.agent_permissions(status="pending", limit=20)
+    target = next((row for row in pending if row["id"] == number), None) if number is not None else (pending[0] if pending else None)
+    if not target:
+        return f"没有编号 {number} 的待授权请求。" if number is not None else "当前没有待授权的 agent 请求。"
+    try:
+        agents.decide_permission(store, target["id"], allow)
+    except (ValueError, LookupError) as error:
+        return str(error)
+    task = store.task(target["task"])
+    title = f"任务「{notify.escape(task['title'], 60)}」" if task else f"任务 #{target['task']}"
+    verb = "已允许" if allow else "已拒绝"
+    return f"{verb} · {title}执行 {notify.escape(target['tool'], 40)}：{notify.escape(target['summary'], 120)}"
+
+
 def chat_once(store: Store, config: Config, now: datetime | None = None) -> int:
     """管家群里你发的每条话只处理一次：先占用再处理，回复失败记日志、不重发。"""
     since = ((now or datetime.now(timezone.utc)) - CHAT_WINDOW).isoformat(timespec="seconds")
@@ -220,11 +268,17 @@ def chat_once(store: Store, config: Config, now: datetime | None = None) -> int:
         if not store.claim_butler_review(row["id"]):
             continue
         count += 1
-        command = _COMMAND.fullmatch(row["text"].strip())
-        kind, error = "confirm" if command else "ask", None
+        body = row["text"].strip()
+        command = _COMMAND.fullmatch(body)
+        perm = None if command else _PERM_COMMAND.fullmatch(body)
+        kind, error = ("confirm" if command else "permission" if perm else "ask"), None
         try:
-            text = (_act(store, config, command[1] == "确认", int(command[2]) if command[2] else None) if command
-                    else _ask(store, config, row))
+            if command:
+                text = _act(store, config, command[1] == "确认", int(command[2]) if command[2] else None)
+            elif perm:
+                text = _decide_permission(store, perm[1] == "允许", int(perm[2]) if perm[2] else None)
+            else:
+                text = _ask(store, config, row)
             notify.reply(text)
         except Exception as failure:  # noqa: BLE001 - 回复可能已送达，不重发；异常原文可能含消息内容，只记可展示的原因或类型。
             error = str(failure) if isinstance(failure, ValueError) else type(failure).__name__

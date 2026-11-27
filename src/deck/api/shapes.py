@@ -1,7 +1,7 @@
 """对外返回的数据形状：网页、命令行、MCP 共用，改动即是改契约。"""
 import json
 
-from .. import content, rules
+from .. import ai, content, rules
 from ..attention import Attention, Thread, attention, threads as group
 from ..store import Store, digest
 
@@ -110,8 +110,8 @@ def messages(store: Store, rows, items: dict[int, Attention] | None = None) -> l
     for row in rows:
         item = (items or {}).get(row["id"])
         shaped = message(row, item is not None, row["id"] in handled, quote(store, row))
-        # 草稿只在仍需回复、会话仍在自动起草档时给出；降档后不再使用已有的 AI 结果。
-        draft = drafts.get(row["id"]) if item and row["conversation_mode"] == "draft" else None
+        # 草稿只在仍需回复、会话仍允许 AI 读取时给出；降到仅监听/停止监听后不再使用已有的 AI 结果。
+        draft = drafts.get(row["id"]) if item and ai.readable(row["conversation_mode"]) else None
         shaped["reply_draft"] = {k: draft[k] for k in ("status", "text", "error")} if draft else None
         result.append(shaped)
     return with_tasks(store, result)

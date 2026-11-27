@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { Bot, CalendarDays, Crosshair, MessageSquareReply, Sparkles, X } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
-import { api, type AgentRun, type Message, type Task, errorText } from '../api'
+import { api, type AgentDiff, type AgentRun, type Message, type Task, errorText } from '../api'
 import { dueDate, fullTime, shortTime } from '../format'
 import { href } from '../router'
 import { useLoad, useActions, useData } from '../state'
@@ -22,7 +22,7 @@ export function TaskDetail({ id, onClose }: { id: number | null; onClose: () => 
   const toast = useToast()
   const replyInConversation = useTaskReply()
   const [removing, setRemoving] = useState<number | null>(null)
-  const detail = useLoad(() => (id === null ? Promise.resolve(null) : api.task(id)), [id, versions.tasks, versions.messages])
+  const detail = useLoad(() => (id === null ? Promise.resolve(null) : api.task(id)), [id, versions.tasks, versions.messages, versions.assistant])
 
   if (id === null) return null
   const data = detail.data?.task.id === id ? detail.data : null
@@ -157,19 +157,52 @@ function AgentRuns({ task, runs, repo }: { task: Task; runs: AgentRun[]; repo: b
   const { bump } = useActions()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
+  const [diff, setDiff] = useState<AgentDiff | null>(null)
+  const [loadingDiff, setLoadingDiff] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
   const running = runs.some((run) => run.status === 'starting' || run.status === 'running')
+  const hasBranch = runs.some((run) => !!run.branch)
   if (!repo && !runs.length) return null
 
   async function start() {
     setBusy(true)
     try {
       await api.startAgent(task.id)
+      setDiff(null)
       bump()
       toast('已交给 agent，跑完会推送通知')
     } catch (err) {
       toast(errorText(err), 'error')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function toggleDiff() {
+    if (diff) {
+      setDiff(null)
+      return
+    }
+    setLoadingDiff(true)
+    try {
+      setDiff(await api.agentDiff(task.id))
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setLoadingDiff(false)
+    }
+  }
+
+  async function cleanup() {
+    setCleaning(true)
+    try {
+      const res = await api.cleanupAgentWorktree(task.id)
+      if (diff) setDiff({ ...diff, worktree_exists: false })
+      toast(res.removed ? '已清理 worktree（git 分支已保留）' : 'worktree 已不存在')
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setCleaning(false)
     }
   }
 
@@ -180,13 +213,62 @@ function AgentRuns({ task, runs, repo }: { task: Task; runs: AgentRun[]; repo: b
           <h3 className="text-fs13 font-semibold">交给 agent</h3>
           <p className="mt-0.5 text-fs12 text-stone-400">Claude Code 在项目仓库的新分支里改代码并提交，不推送、不合并；跑完任务进待审阅。</p>
         </div>
-        {repo && (
-          <Button size="sm" onClick={() => void start()} disabled={busy || running}>
-            <Bot className="size-3.5" />
-            {running ? '运行中' : busy ? '启动中…' : '交给 agent'}
-          </Button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {hasBranch && (
+            <Button size="sm" variant="ghost" onClick={() => void toggleDiff()} disabled={loadingDiff}>
+              {loadingDiff ? '加载中…' : diff ? '收起改动' : '查看改动'}
+            </Button>
+          )}
+          {repo && (
+            <Button size="sm" onClick={() => void start()} disabled={busy || running}>
+              <Bot className="size-3.5" />
+              {running ? '运行中' : busy ? '启动中…' : '交给 agent'}
+            </Button>
+          )}
+        </div>
       </header>
+      {diff && (
+        <div className="mb-2 space-y-2 rounded-xl border border-stone-200 bg-stone-50/70 p-3 text-fs12 dark:border-stone-800 dark:bg-stone-900/60">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-stone-700 dark:text-stone-200">
+              {diff.branch ?? '无分支'} · {diff.commits.length} 个提交
+            </span>
+            {diff.worktree_exists && !running && (
+              <Button size="sm" variant="ghost" onClick={() => void cleanup()} disabled={cleaning}>
+                {cleaning ? '清理中…' : '清理 worktree'}
+              </Button>
+            )}
+          </div>
+          {diff.commits.length > 0 && (
+            <ul className="space-y-0.5 font-mono text-stone-600 dark:text-stone-300">
+              {diff.commits.map((line) => <li key={line} className="truncate">{line}</li>)}
+            </ul>
+          )}
+          {diff.stat && (
+            <pre className="overflow-x-auto rounded bg-white p-2 font-mono text-fs12 text-stone-600 dark:bg-stone-950 dark:text-stone-300">{diff.stat}</pre>
+          )}
+          {diff.patch ? (
+            <pre className="scroll-thin max-h-80 overflow-auto rounded bg-white p-2 font-mono text-fs12 leading-relaxed dark:bg-stone-950">
+              {diff.patch.split('\n').map((line, i) => (
+                <span
+                  key={i}
+                  className={clsx(
+                    'block',
+                    line.startsWith('+') && !line.startsWith('+++') && 'text-emerald-700 dark:text-emerald-400',
+                    line.startsWith('-') && !line.startsWith('---') && 'text-red-600 dark:text-red-400',
+                    line.startsWith('@@') && 'text-sky-600 dark:text-sky-400',
+                  )}
+                >
+                  {line}
+                </span>
+              ))}
+            </pre>
+          ) : (
+            <p className="text-stone-400">这个分支目前没有代码改动。</p>
+          )}
+          {diff.truncated && <p className="text-stone-400">改动较长，只显示前 64 KB；完整内容请在本地 git diff 查看。</p>}
+        </div>
+      )}
       {runs.length > 0 && (
         <ol className="divide-y divide-stone-100 overflow-hidden rounded-xl border border-stone-200 dark:divide-stone-800 dark:border-stone-800">
           {runs.map((run) => {

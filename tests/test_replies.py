@@ -68,8 +68,8 @@ def test_reply_mode_drafts_new_messages_once_and_never_retries(store, config, mo
     assert replies.run_once(store, config) == 0 and model['calls'] == 1
     shaped = {m['id']: m for m in shapes.messages(store, [store.message(new)], {a.message['id']: a for a in attention(store, config)})}
     assert shaped[new]['reply_draft']['status'] == 'done'
-    # 降档后不再给出已有草稿。
-    actions.update_conversations(store, [reply], {'mode': 'ai'})
+    # 降到仅监听后不再给出已有草稿。
+    actions.update_conversations(store, [reply], {'mode': 'listen'})
     assert shapes.messages(store, [store.message(new)], {a.message['id']: a for a in attention(store, config)})[0]['reply_draft'] is None
     actions.update_conversations(store, [reply], {'mode': 'draft'})
     store.db.execute('UPDATE conversations SET draft_since = ? WHERE id = ?', ((now - timedelta(minutes=30)).isoformat(), reply))

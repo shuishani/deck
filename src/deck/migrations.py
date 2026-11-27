@@ -42,7 +42,23 @@ def _butler_reason(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE butler_reviews ADD COLUMN reason TEXT")
 
 
-STEPS: list = [_butler_and_agents, _butler_reason]
+def _agent_permissions(db: sqlite3.Connection) -> None:
+    """v33：Claude Code 运行中途的权限请求，由负责人在管家群或网页逐次允许或拒绝。"""
+    db.execute("""CREATE TABLE IF NOT EXISTS agent_permissions (
+        id         INTEGER PRIMARY KEY,
+        run        INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+        task       INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        tool       TEXT NOT NULL,
+        summary    TEXT NOT NULL,
+        detail     TEXT,
+        status     TEXT NOT NULL CHECK (status IN ('pending', 'allowed', 'denied', 'expired')),
+        created_at TEXT NOT NULL,
+        decided_at TEXT
+    )""")
+    db.execute("CREATE INDEX IF NOT EXISTS agent_permissions_by_run ON agent_permissions (run)")
+
+
+STEPS: list = [_butler_and_agents, _butler_reason, _agent_permissions]
 
 SCHEMA = """
 CREATE TABLE projects (

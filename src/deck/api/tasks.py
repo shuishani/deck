@@ -1,6 +1,6 @@
 """任务：列表、详情、增删改，挂到任务上的消息，以及交给 agent。"""
 
-from .. import actions, agents
+from .. import actions, agents, assistant
 from . import PROJECT, not_found, op, shapes
 
 _STATUS = "string 状态：todo / doing / review / done"
@@ -52,6 +52,28 @@ def start_agent(ctx, args):
         raise not_found("任务不存在")
     agents.start(ctx.store, ctx.config, id)
     return {"task": actions.task_dict(ctx.store.task(id)), "agent_runs": _runs(ctx.store, id)}
+
+
+@op("tasks.agent_diff", "GET", r"/api/tasks/(?P<id>\d+)/agent/diff", "read",
+    "查看任务交给 agent 后的代码改动（提交列表、文件统计和 diff）",
+    params={"id*": "integer 任务 id"})
+def agent_diff(ctx, args):
+    return agents.diff(ctx.store, int(args["id"]))
+
+
+@op("tasks.agent_cleanup", "POST", r"/api/tasks/(?P<id>\d+)/agent/cleanup", "write",
+    "清理任务的 agent worktree（保留 git 分支和提交记录）", web_only=True,
+    params={"id*": "integer 任务 id"})
+def agent_cleanup(ctx, args):
+    return agents.cleanup_worktree(ctx.store, ctx.config, int(args["id"]))
+
+
+@op("agents.decide_permission", "POST", r"/api/agents/permissions/(?P<id>\d+)", "write",
+    "允许或拒绝 Claude Code 运行中途的一次权限请求", web_only=True,
+    params={"id*": "integer 权限请求 id", "allow*": "boolean true 仅允许这一次，false 拒绝"})
+def decide_agent_permission(ctx, args):
+    agents.decide_permission(ctx.store, int(args["id"]), args.get("allow"))
+    return assistant.read(ctx.store)
 
 
 @op("tasks.link", "POST", r"/api/tasks/(?P<id>\d+)/messages", "write", "把消息挂到任务上：message_ids 或 message_id",
