@@ -78,6 +78,7 @@ class Store:
                 self.db.execute("BEGIN IMMEDIATE")
                 yield
 
+    _TRIAGE_ACTIONS = "('create', 'attach', 'reply', 'clarify')"
     _VERSION_QUERIES = {
         "messages": (
             "SELECT IFNULL(MAX(id), 0), COUNT(*), IFNULL(MAX(edited_at), ''), IFNULL(MAX(retracted_at), ''),"
@@ -98,11 +99,11 @@ class Store:
             "SELECT group_concat(key || '=' || value, '|') FROM settings"
             " WHERE key NOT IN ('local_password', 'discover')"),
         "assistant": (
-            "SELECT (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) || ':' || IFNULL(group_concat(status), '') FROM assistant_turns),"
+            "SELECT (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) || ':' || IFNULL(SUM(status = 'done'), 0) || ':' || IFNULL(SUM(status = 'failed'), 0) FROM assistant_turns),"
             " (SELECT IFNULL(result, '') FROM assistant_turns ORDER BY id DESC LIMIT 1),"
-            " (SELECT COUNT(*) || ':' || IFNULL(MAX(message), 0) FROM butler_reviews WHERE action IN ('create', 'attach', 'reply', 'clarify')),"
-            " (SELECT COUNT(*) || ':' || IFNULL(group_concat(id || ':' || status || ':' || IFNULL(finished_at, '')), '') FROM agent_runs),"
-            " (SELECT COUNT(*) || ':' || IFNULL(group_concat(id || ':' || status), '') FROM agent_permissions)"),
+            f" (SELECT COUNT(*) || ':' || IFNULL(MAX(message), 0) FROM butler_reviews WHERE action IN {_TRIAGE_ACTIONS}),"
+            " (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) || ':' || IFNULL(MAX(finished_at), '') || ':' || IFNULL(SUM(status = 'running'), 0) FROM agent_runs),"
+            " (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) || ':' || IFNULL(MAX(decided_at), '') FROM agent_permissions)"),
     }
 
     def versions(self) -> dict[str, str]:

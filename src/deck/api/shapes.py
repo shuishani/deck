@@ -102,7 +102,8 @@ def message(row, awaiting: bool, handled: bool = False, quote: dict | None = Non
     }
 
 
-def messages(store: Store, rows, items: dict[int, Attention] | None = None) -> list[dict]:
+def messages(store: Store, rows, items: dict[int, Attention] | None = None, *,
+             include_handled_drafts: bool = False) -> list[dict]:
     """一组消息：带研判结果、处理状态、引用摘要和挂着的任务。"""
     handled = store.handled_ids([r["id"] for r in rows])
     drafts = store.reply_drafts([r["id"] for r in rows])
@@ -110,8 +111,8 @@ def messages(store: Store, rows, items: dict[int, Attention] | None = None) -> l
     for row in rows:
         item = (items or {}).get(row["id"])
         shaped = message(row, item is not None, row["id"] in handled, quote(store, row))
-        # 草稿只在仍需回复、会话仍允许 AI 读取时给出；降到仅监听/停止监听后不再使用已有的 AI 结果。
-        draft = drafts.get(row["id"]) if item and ai.readable(row["conversation_mode"]) else None
+        # 草稿只在会话允许 AI 读取时给出（默认仅限仍需回复的消息；单条查询可带上已有草稿供「回群说明进展」使用）。
+        draft = drafts.get(row["id"]) if (item or include_handled_drafts) and ai.readable(row["conversation_mode"]) else None
         shaped["reply_draft"] = {k: draft[k] for k in ("status", "text", "error")} if draft else None
         result.append(shaped)
     return with_tasks(store, result)
