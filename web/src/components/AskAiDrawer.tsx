@@ -1,0 +1,71 @@
+import clsx from 'clsx'
+import { Sparkles, X } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { AssistThread } from './AssistThread'
+
+const examples = ['昨天有谁找我？', '还有哪些需回复没处理？', '本周哪些任务快到期或已逾期？', '哪些会话还没开启 AI 分析？']
+
+/** 全局助理：只有一个持续对话，记录在服务端，跨设备共用。抽屉首次打开后一直保留，关闭再打开不丢输入。 */
+export function AskAiDrawer({ open, onClose, draft }: { open: boolean; onClose: () => void; draft?: { text: string; at: number } }) {
+  const aside = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    setTimeout(() => aside.current?.querySelector('textarea')?.focus(), 0)
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  return (
+    <>
+      <div
+        className={clsx(
+          'fixed inset-0 z-40 bg-stone-900/20 transition-opacity dark:bg-black/40',
+          open ? 'opacity-100' : 'pointer-events-none opacity-0',
+        )}
+        onClick={onClose}
+      />
+      <aside
+        ref={aside}
+        className={clsx(
+          'fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-stone-200 bg-white transition-[translate,visibility,box-shadow] dark:border-stone-800 dark:bg-stone-900',
+          open ? 'visible translate-x-0 shadow-2xl' : 'invisible translate-x-full shadow-none',
+        )}
+      >
+        <header className="flex h-14 items-center gap-2 border-b border-stone-100 px-4 dark:border-stone-800">
+          <span className="flex size-7 items-center justify-center rounded-lg bg-stone-100 text-stone-700 dark:bg-stone-800 dark:text-stone-200">
+            <Sparkles className="size-4" />
+          </span>
+          <h2 className="flex-1 font-semibold">助理</h2>
+          <button onClick={onClose} className="rounded-md p-1 text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800" aria-label="关闭">
+            <X className="size-4" />
+          </button>
+        </header>
+        <AssistThread
+          onNavigate={onClose}
+          draft={draft}
+          empty={(ctx) => (
+            <div className="space-y-2">
+              <p className="text-fs13 leading-relaxed text-stone-500 dark:text-stone-400">
+                可以问谁找过你、哪些还没回、任务进展，也可以让助理改会话设置、建任务或回复消息。
+              </p>
+              <div className="flex flex-col gap-2">
+                {examples.map((example) => (
+                  <button
+                    key={example}
+                    onClick={() => void ctx.submit({ question: example })}
+                    disabled={ctx.locked}
+                    className="rounded-lg border border-stone-200 px-3 py-2 text-left text-fs13 text-stone-700 transition-colors hover:border-stone-300 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent dark:border-stone-700 dark:text-stone-200 dark:hover:border-stone-600 dark:hover:bg-stone-800"
+                  >
+                    {example}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        />
+      </aside>
+    </>
+  )
+}
