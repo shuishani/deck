@@ -119,6 +119,11 @@ def test_changes_wait_for_confirmation_and_run_once(store, config, model, data):
         confirm(0)
     created = confirm(1)['turns'][-1]['result']['actions'][1]['receipt']
     assert store.task(created['task_id'])['project'] == 'mx' and store.task(created['task_id'])['created_by'] == 'ai'
+    # 按提出人（姓名或精确 sender_id）查任务。
+    by_name = assistant._Run(store, config).list_tasks(requester='张三')['tasks']
+    by_id = assistant._Run(store, config).list_tasks(requester='OTHER')['tasks']
+    assert [t['id'] for t in by_name] == [created['task_id']] and [t['id'] for t in by_id] == [created['task_id']]
+    assert by_id[0]['requester'] == '张三' and by_id[0]['requester_id'] == 'OTHER'
     actions.update_task(store, task['id'], {'priority': 'high'})
     failed = confirm(2)['turns'][-1]['result']['actions'][2]
     assert failed['status'] == 'failed' and '被修改过' in failed['error'] and store.task(task['id'])['status'] == 'todo'
@@ -239,10 +244,30 @@ def test_butler_group_chat_answers_and_confirms_like_the_web(store, config, mode
     # 管家群回复「允许」「拒绝」处理 agent 权限请求。
     task = actions.add_task(store, {'title': '导出失败', 'project': 'mx'})
     run_id = store.add_agent_run(task['id'], 'ai')
+    store.start_agent_run(run_id, f"deck/task-{task['id']}", '/tmp/w', 'HEAD', 12345)
     perm_id = store.add_agent_permission(run_id, task['id'], 'Bash', 'uv run pytest', '{}')
     say(family, 'allow', '允许')
     assert butler.chat_once(store, config) == 1
     assert store.agent_permission(perm_id)['status'] == 'allowed' and '已允许' in replies[-1]
+    # 管家工具支持查 agent diff、提议带意见重跑和本地合并（均需确认后执行）。
+    monkeypatch.setattr('deck.agents.diff', lambda _store, _id: {
+        'branch': f'deck/task-{task["id"]}', 'worktree_exists': True, 'commits': ['abc123 fix'],
+        'sensitive_files': [], 'stat': 'fix.txt | 1 +', 'patch': '+fix', 'truncated': False})
+    monkeypatch.setattr('deck.agents.merge', lambda _store, _config, _id: {
+        'merged': True, 'branch': f'deck/task-{task["id"]}', 'target': 'main'})
+    model['script'] = [[('agent_diff', {'task_id': task['id']}), ('propose_merge_agent', {'task_id': task['id']})],
+                       f'任务 [T{task["id"]}] 改了 fix.txt，无敏感文件。']
+    say(family, 'review', f'看看任务 {task["id"]} 改了什么，没问题就合并')
+    assert butler.chat_once(store, config) == 1
+    assert '合并任务' in replies[-1] and '回复「确认」或「取消」。' in replies[-1]
+    say(family, 'merge_yes', '确认')
+    assert butler.chat_once(store, config) == 1 and '已执行 · 合并任务' in replies[-1]
+    # 每周项目汇总与发版更新说明素材工具。
+    run_tools = assistant._Run(store, config)
+    weekly = run_tools.weekly_summary('mx', days=7)
+    assert weekly['projects'][0]['project'] == 'mx' and len(weekly['projects'][0]['created']) >= 1
+    notes = run_tools.release_notes('mx', days=7)
+    assert notes['project'] == 'mx' and 'repo_note' in notes
     # 回复失败：记日志，不重发。
     monkeypatch.setattr('deck.notify.reply', lambda _text: (_ for _ in ()).throw(ValueError('钉钉拒绝了这条消息')))
     say(family, 'no', '取消')

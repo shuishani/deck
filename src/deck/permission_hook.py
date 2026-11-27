@@ -54,7 +54,7 @@ def handle_request(store: Store, run_id: int, payload: dict, *,
     store.audit("ai", "agent.permission_request", f"task:{task['id']}",
                 {"run": run_id, "permission": perm_id, "tool": tool, "summary": summary}, "ok")
     title = notify.escape(task["title"], 80)
-    notify.announce(
+    notify.urgent(
         store, "agent", "deck · agent 请求授权",
         f"#### agent 请求授权\n\n任务「{title}」（#{task['id']}）\n\n"
         f"工具：{notify.escape(tool, 80)}\n\n> {notify.escape(summary, 300)}\n\n"

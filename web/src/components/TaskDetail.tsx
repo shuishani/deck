@@ -144,6 +144,13 @@ export function TaskDetail({ id, onClose }: { id: number | null; onClose: () => 
   )
 }
 
+const RISK_TONE: Record<'L0' | 'L1' | 'L2' | 'L3', Tone> = {
+  L0: 'green',
+  L1: 'sky',
+  L2: 'amber',
+  L3: 'red',
+}
+
 const RUN_STATUS: Record<AgentRun['status'], [string, Tone]> = {
   starting: ['启动中', 'amber'],
   running: ['运行中', 'sky'],
@@ -160,17 +167,23 @@ function AgentRuns({ task, runs, repo }: { task: Task; runs: AgentRun[]; repo: b
   const [diff, setDiff] = useState<AgentDiff | null>(null)
   const [loadingDiff, setLoadingDiff] = useState(false)
   const [cleaning, setCleaning] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const [merging, setMerging] = useState(false)
+  const [confirmMerge, setConfirmMerge] = useState(false)
+  const [feedback, setFeedback] = useState('')
   const running = runs.some((run) => run.status === 'starting' || run.status === 'running')
   const hasBranch = runs.some((run) => !!run.branch)
   if (!repo && !runs.length) return null
 
-  async function start() {
+  async function start(note?: string) {
     setBusy(true)
     try {
-      await api.startAgent(task.id)
+      await api.startAgent(task.id, note)
       setDiff(null)
+      setConfirmMerge(false)
+      setFeedback('')
       bump()
-      toast('已交给 agent，跑完会推送通知')
+      toast(note ? '已带修改意见重新交给 agent' : '已交给 agent，跑完会推送通知')
     } catch (err) {
       toast(errorText(err), 'error')
     } finally {
@@ -181,6 +194,7 @@ function AgentRuns({ task, runs, repo }: { task: Task; runs: AgentRun[]; repo: b
   async function toggleDiff() {
     if (diff) {
       setDiff(null)
+      setConfirmMerge(false)
       return
     }
     setLoadingDiff(true)
@@ -190,6 +204,34 @@ function AgentRuns({ task, runs, repo }: { task: Task; runs: AgentRun[]; repo: b
       toast(errorText(err), 'error')
     } finally {
       setLoadingDiff(false)
+    }
+  }
+
+  async function merge() {
+    setMerging(true)
+    try {
+      const res = await api.mergeAgentBranch(task.id)
+      setDiff(null)
+      setConfirmMerge(false)
+      bump()
+      toast(`已合并 ${res.branch} 到本地 ${res.target}（未推送远端）`)
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setMerging(false)
+    }
+  }
+
+  async function stop() {
+    setStopping(true)
+    try {
+      await api.stopAgent(task.id)
+      bump()
+      toast('已停止 agent')
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setStopping(false)
     }
   }
 
@@ -219,6 +261,11 @@ function AgentRuns({ task, runs, repo }: { task: Task; runs: AgentRun[]; repo: b
               {loadingDiff ? '加载中…' : diff ? '收起改动' : '查看改动'}
             </Button>
           )}
+          {running && (
+            <Button size="sm" variant="ghost" onClick={() => void stop()} disabled={stopping}>
+              {stopping ? '停止中…' : '停止'}
+            </Button>
+          )}
           {repo && (
             <Button size="sm" onClick={() => void start()} disabled={busy || running}>
               <Bot className="size-3.5" />
@@ -230,15 +277,39 @@ function AgentRuns({ task, runs, repo }: { task: Task; runs: AgentRun[]; repo: b
       {diff && (
         <div className="mb-2 space-y-2 rounded-xl border border-stone-200 bg-stone-50/70 p-3 text-fs12 dark:border-stone-800 dark:bg-stone-900/60">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-mono text-stone-700 dark:text-stone-200">
-              {diff.branch ?? '无分支'} · {diff.commits.length} 个提交
-            </span>
-            {diff.worktree_exists && !running && (
-              <Button size="sm" variant="ghost" onClick={() => void cleanup()} disabled={cleaning}>
-                {cleaning ? '清理中…' : '清理 worktree'}
-              </Button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {diff.risk && <Pill dot tone={RISK_TONE[diff.risk.level]}>{diff.risk.level} · {diff.risk.label}</Pill>}
+              <span className="font-mono text-stone-700 dark:text-stone-200">
+                {diff.branch ?? '无分支'} · {diff.commits.length} 个提交
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {diff.commits.length > 0 && !running && (
+                confirmMerge ? (
+                  <>
+                    <Button size="sm" variant="primary" onClick={() => void merge()} disabled={merging}>
+                      {merging ? '合并中…' : '确认合并到本地'}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirmMerge(false)} disabled={merging}>取消</Button>
+                  </>
+                ) : (
+                  <Button size="sm" variant="primary" onClick={() => setConfirmMerge(true)} disabled={merging}>
+                    合并到本地分支
+                  </Button>
+                )
+              )}
+              {diff.worktree_exists && !running && (
+                <Button size="sm" variant="ghost" onClick={() => void cleanup()} disabled={cleaning}>
+                  {cleaning ? '清理中…' : '清理 worktree'}
+                </Button>
+              )}
+            </div>
           </div>
+          {diff.sensitive_files.length > 0 && (
+            <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+              注意：改动涉及敏感路径（{diff.sensitive_files.join('、')}），合并前请仔细核对。
+            </p>
+          )}
           {diff.commits.length > 0 && (
             <ul className="space-y-0.5 font-mono text-stone-600 dark:text-stone-300">
               {diff.commits.map((line) => <li key={line} className="truncate">{line}</li>)}
@@ -267,6 +338,20 @@ function AgentRuns({ task, runs, repo }: { task: Task; runs: AgentRun[]; repo: b
             <p className="text-stone-400">这个分支目前没有代码改动。</p>
           )}
           {diff.truncated && <p className="text-stone-400">改动较长，只显示前 64 KB；完整内容请在本地 git diff 查看。</p>}
+          {repo && !running && (
+            <div className="flex items-center gap-2 border-t border-stone-200 pt-2 dark:border-stone-800">
+              <input
+                value={feedback}
+                onChange={(e) => setFeedback(e.target.value)}
+                placeholder="不满意？输入修改意见打回重做…"
+                maxLength={2000}
+                className={clsx(inputClass, '!h-8 flex-1 text-fs12')}
+              />
+              <Button size="sm" onClick={() => void start(feedback.trim())} disabled={busy || !feedback.trim()}>
+                带意见重跑
+              </Button>
+            </div>
+          )}
         </div>
       )}
       {runs.length > 0 && (

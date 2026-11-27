@@ -191,6 +191,13 @@ def announce(store: Store, kind: str, title: str, text: str) -> None:
     """后台事件（管家建任务、agent 跑完）的通知：关了自动推送、免打扰时段或没配目标时不推；失败记日志，不重试。"""
     if not policy(store)["enabled"] or quiet(store, datetime.now().astimezone()) or not targets():
         return
+    urgent(store, kind, title, text)
+
+
+def urgent(store: Store, kind: str, title: str, text: str) -> None:
+    """阻塞中的实时通知（如 agent 请求授权）：不受自动推送开关和免打扰拦截，避免运行静默卡死。"""
+    if not targets():
+        return
     try:
         error = failures(deliver(kind, title, text))
     except Exception as failure:  # noqa: BLE001 - 结果可能已生效，只记类型，不重发。

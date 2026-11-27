@@ -5,7 +5,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from . import actions, agents, ai, attention, labels, rules, sending
+from . import actions, agents, ai, attention, labels, reports, rules, sending
 from .config import Config
 from .store import AssistantTurnConflict, Store
 
@@ -143,10 +143,13 @@ class _Run:
     def _task(self, row, brief: bool = True) -> dict:
         self.tasks.add(row["id"])
         source = json.loads(row["source"]) if row["source"] else None
+        source_msg = self.store.message(source["message_id"]) if source and isinstance(source.get("message_id"), int) else None
         clip = _clip if brief else (lambda text: text)
         return {"id": row["id"], "title": row["title"], "project": row["project"], "status": row["status"],
                 "priority": row["priority"], "due": row["due"], "updated_at": _local(row["updated_at"]),
                 "source_conversation": source and source.get("conversation_name"),
+                "requester": source and source.get("sender_name"),
+                "requester_id": source_msg["sender_id"] if source_msg else None,
                 "description": clip(row["description"]), "resolution": clip(row["resolution"])}
 
     def _conversation(self, id):
@@ -202,11 +205,12 @@ class _Run:
             until=until and _utc(until, "until"), readable=True, live=True, limit=limit + 1)
         return {"messages": [self._message(row) for row in reversed(rows[:limit])], "more": len(rows) > limit}
 
-    def list_tasks(self, project: str = "", status: str = "", query: str = "") -> dict:
+    def list_tasks(self, project: str = "", status: str = "", query: str = "", requester: str = "") -> dict:
         if status and status not in labels.TASK_STATUSES:
             raise ValueError(f"状态须为 {' / '.join(labels.TASK_STATUSES)} 之一")
         rows = [row for row in self.store.tasks(project or None, status or None, ai_only=True)
-                if not query or query.casefold() in (row["title"] + row["description"]).casefold()]
+                if (not query or query.casefold() in (row["title"] + row["description"]).casefold())
+                and (not requester or actions.matches_requester(self.store, row, requester))]
         return {"tasks": [self._task(row) for row in rows[:100]], "more": len(rows) > 100}
 
     def get_task(self, task_id: int) -> dict:
@@ -235,6 +239,22 @@ class _Run:
                 self.messages.add(event["message_id"])
                 events.append({**event, "at": _local(event["at"])})
         return {"activity": events}
+
+    def agent_diff(self, task_id: int) -> dict:
+        if task_id not in self._readable_tasks():
+            raise LookupError(f"任务 {task_id} 不存在或来自 AI 不可读的会话")
+        self.tasks.add(task_id)
+        data = agents.diff(self.store, task_id)
+        runs = [{"id": r["id"], "status": r["status"], "commits": r["commits"],
+                 "headline": agents.headline(r["summary"]) if r["summary"] else None, "error": r["error"]}
+                for r in self.store.agent_runs(task_id)[:5]]
+        return {**data, "patch": _clip(data["patch"], 6000), "runs": runs}
+
+    def weekly_summary(self, project: str = "", days: int = 7) -> dict:
+        return reports.weekly_summary(self.store, project or None, days=days, ai_only=True)
+
+    def release_notes(self, project: str, since: str = "", days: int = 7) -> dict:
+        return reports.release_notes(self.store, project, since=since, days=days, ai_only=True)
 
     # --- 待确认操作：只校验并记下，用户确认后才执行 ---
 
@@ -333,6 +353,35 @@ class _Run:
         return self._propose("send_message", f"发到「{conversation['name']}」{quoted}：{plan['text']}",
                              args={"conversation": conversation_id, "text": str(text), "reply_to": reply_to})
 
+    def propose_start_agent(self, task_id: int, feedback: str = "") -> dict:
+        if task_id not in self._readable_tasks():
+            raise LookupError(f"任务 {task_id} 不存在或来自 AI 不可读的会话")
+        task = self.store.task(task_id)
+        agents._repo(self.store, task)
+        note = str(feedback or "").strip()[:2000]
+        summary = (f"带意见重跑任务 #{task_id}「{task['title']}」：{_clip(note, 80)}" if note
+                   else f"把任务 #{task_id}「{task['title']}」交给 agent")
+        return self._propose("start_agent", summary, args={"task_id": task_id, "feedback": note})
+
+    def propose_merge_agent(self, task_id: int) -> dict:
+        if task_id not in self._readable_tasks():
+            raise LookupError(f"任务 {task_id} 不存在或来自 AI 不可读的会话")
+        task = self.store.task(task_id)
+        runs = [r for r in self.store.agent_runs(task_id) if r["branch"]]
+        if not runs:
+            raise ValueError("这个任务还没有 agent 分支")
+        return self._propose("merge_agent", f"合并任务 #{task_id}「{task['title']}」的分支 {runs[0]['branch']} 到本地",
+                             args={"task_id": task_id})
+
+    def propose_stop_agent(self, task_id: int) -> dict:
+        if task_id not in self._readable_tasks():
+            raise LookupError(f"任务 {task_id} 不存在或来自 AI 不可读的会话")
+        task = self.store.task(task_id)
+        if not self.store.agent_runs(task_id, ("starting", "running")):
+            raise ValueError("这个任务当前没有正在运行的 agent")
+        return self._propose("stop_agent", f"停止任务 #{task_id}「{task['title']}」正在运行的 agent",
+                             args={"task_id": task_id})
+
     # --- 调度 ---
 
     def call(self, name: str, raw) -> str:
@@ -404,12 +453,19 @@ TOOLS: dict[str, tuple[str, dict[str, str]]] = {
                        "sender": "string 发送人包含", "since": "string 起始时间（含），本地时间 YYYY-MM-DD 或 YYYY-MM-DD HH:MM",
                        "until": "string 截止时间（不含），格式同 since", "from_me": "boolean true 只看我发的，false 只看别人发的",
                        "limit": "integer 条数，默认 50，最多 100"}),
-    "list_tasks": ("任务列表（描述和处理记录截取前 200 字）；status 为 todo/doing/review/done",
-                   {"project": "string 项目 key", "status": "string 状态", "query": "string 标题或描述包含"}),
+    "list_tasks": ("任务列表（描述和处理记录截取前 200 字，含提出人）；status 为 todo/doing/review/done",
+                   {"project": "string 项目 key", "status": "string 状态", "query": "string 标题或描述包含",
+                    "requester": "string 按提出人姓名或平台 sender_id 筛选"}),
     "get_task": ("任务详情，含关联的消息", {"task_id*": "integer 任务编号"}),
     "list_projects": ("项目列表：key、名称、背景、关联会话数、未完成任务数", {}),
     "background_activity": ("你在后台做过的事，从旧到新：新建或挂到已有任务（含来源会话和理由）、起草的建议代答或追问"
                             "（含会话编号、消息编号和草稿正文）、交给 agent 的运行（状态、分支、提交数、结论或错误）", {}),
+    "agent_diff": ("查看任务的 agent 运行记录和代码改动（提交列表、文件统计、客观风险分级 L0–L3 和 diff 摘要）",
+                   {"task_id*": "integer 任务编号"}),
+    "weekly_summary": ("每周项目汇总：最近 days 天已完成/新建/待审阅/逾期任务、agent 运行统计和关联会话",
+                       {"project": "string 可选：项目 key，不传为全部项目", "days": "integer 天数，默认 7"}),
+    "release_notes": ("发版更新说明素材：项目本地仓库最近提交、已完成任务和关联会话（可据此起草发群说明再用 propose_send_message）",
+                      {"project*": "string 项目 key", "since": "string 可选：起始日期 YYYY-MM-DD", "days": "integer 默认 7"}),
     "propose_create_task": ("生成「新建任务」待确认操作。没给 project 时按来源会话的关联推断，推断不出则不指定；不确定项目先问用户",
                             {"title*": "string 标题", "description": "string 描述", "project": "string 项目 key",
                              "priority": "string urgent/high/medium/low，默认 medium", "due": "string 截止日期 YYYY-MM-DD",
@@ -429,6 +485,12 @@ TOOLS: dict[str, tuple[str, dict[str, str]]] = {
     "propose_send_message": ("生成「发送消息」待确认操作，以 AI 身份发送；用户确认后才发出",
                              {"conversation_id*": "integer 会话编号", "text*": "string 正文",
                               "reply_to_message_id": "integer 要引用回复的消息编号"}),
+    "propose_start_agent": ("生成「交给 agent / 带意见重跑」待确认操作，用户确认后启动 Claude Code",
+                            {"task_id*": "integer 任务编号", "feedback": "string 可选：打回重做时的修改意见"}),
+    "propose_merge_agent": ("生成「合并 agent 分支到本地」待确认操作，不推送远端，用户确认后执行",
+                            {"task_id*": "integer 任务编号"}),
+    "propose_stop_agent": ("生成「手动停止运行中的 agent」待确认操作，用户确认后中止",
+                           {"task_id*": "integer 任务编号"}),
 }
 
 
@@ -530,6 +592,15 @@ def _execute(store: Store, config: Config, adapter_for, owner: str, action: dict
     if kind == "mark_handled":
         actions.set_handled(store, args["ids"], True)
         return "done", {"receipt": {"text": f"已把 {len(args['ids'])} 条消息标为已处理"}}
+    if kind == "start_agent":
+        run = agents.start(store, config, args["task_id"], actor="me", feedback=args.get("feedback") or "")
+        return "done", {"receipt": {"text": f"已交给 agent，分支 {run['branch']}", "task_id": args["task_id"]}}
+    if kind == "merge_agent":
+        merged = agents.merge(store, config, args["task_id"])
+        return "done", {"receipt": {"text": f"已合并 {merged['branch']} 到本地 {merged['target']}", "task_id": args["task_id"]}}
+    if kind == "stop_agent":
+        agents.stop(store, args["task_id"], actor="me")
+        return "done", {"receipt": {"text": f"已停止任务 #{args['task_id']} 的 agent", "task_id": args["task_id"]}}
     payload = {**args, "ai": True, "handle": None, "attachments": []}
     plan = sending.preview(store, config, owner, payload)
     sent = sending.confirm(store, config, adapter_for, owner, plan["operation_id"], payload)

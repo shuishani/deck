@@ -187,6 +187,23 @@ def set_source_paused(store: Store, source: str, paused: bool) -> None:
 # --- 任务 ---
 
 
+def matches_requester(store: Store, task_row, requester: str) -> bool:
+    """按提出人过滤任务：先精确匹配平台 sender_id，再按姓名包含匹配（覆盖主来源和关联消息）。"""
+    needle = requester.strip()
+    if not needle:
+        return True
+    lowered = needle.casefold()
+    source = json.loads(task_row["source"]) if task_row["source"] else None
+    if source:
+        if source.get("sender_id") == needle or lowered in str(source.get("sender_name") or "").casefold():
+            return True
+    for message_id in store.task_message_ids(task_row["id"]):
+        row = store.message(message_id)
+        if row and (row["sender_id"] == needle or lowered in (row["sender_name"] or "").casefold()):
+            return True
+    return False
+
+
 def task_dict(row: Row) -> dict:
     return {**dict(row), "source": json.loads(row["source"]) if row["source"] else None}
 

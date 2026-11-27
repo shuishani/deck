@@ -10,10 +10,13 @@ _FIELDS = {"project": PROJECT, "status": _STATUS, "priority": "string 优先级�
            "source_message_id": "integer 主来源消息 id（messages_get / messages_search 中的本地 id），用于回到会话说明进展"}
 
 
-@op("tasks.list", "GET", r"/api/tasks", "read", "任务列表：可按项目、状态筛选",
-    params={"project": PROJECT, "status": _STATUS})
+@op("tasks.list", "GET", r"/api/tasks", "read", "任务列表：可按项目、状态、提出人筛选",
+    params={"project": PROJECT, "status": _STATUS, "requester": "string 提出人姓名或平台 sender_id"})
 def list_tasks(ctx, args):
     rows = ctx.store.tasks(args.get("project") or None, args.get("status") or None)
+    requester = str(args.get("requester") or "").strip()
+    if requester:
+        rows = [r for r in rows if actions.matches_requester(ctx.store, r, requester)]
     return {"tasks": [actions.task_dict(r) for r in rows]}
 
 
@@ -45,20 +48,36 @@ def _runs(store, task: int) -> list[dict]:
 
 @op("tasks.agent", "POST", r"/api/tasks/(?P<id>\d+)/agent", "write",
     "把任务交给 Claude Code：在项目本地仓库的新分支和独立 worktree 里改代码并提交，不推送、不合并；跑完任务进待审阅",
-    params={"id*": "integer 任务 id"})
+    params={"id*": "integer 任务 id", "feedback": "string 可选：负责人审阅后的修改意见，带意见重跑时传"})
 def start_agent(ctx, args):
     id = int(args["id"])
     if not ctx.store.task(id):
         raise not_found("任务不存在")
-    agents.start(ctx.store, ctx.config, id)
+    agents.start(ctx.store, ctx.config, id, feedback=str(args.get("feedback") or ""))
     return {"task": actions.task_dict(ctx.store.task(id)), "agent_runs": _runs(ctx.store, id)}
 
 
 @op("tasks.agent_diff", "GET", r"/api/tasks/(?P<id>\d+)/agent/diff", "read",
-    "查看任务交给 agent 后的代码改动（提交列表、文件统计和 diff）",
+    "查看任务交给 agent 后的代码改动（提交列表、文件统计、敏感文件提示和 diff）",
     params={"id*": "integer 任务 id"})
 def agent_diff(ctx, args):
     return agents.diff(ctx.store, int(args["id"]))
+
+
+@op("tasks.agent_stop", "POST", r"/api/tasks/(?P<id>\d+)/agent/stop", "write",
+    "手动停止任务当前正在运行的 agent", web_only=True,
+    params={"id*": "integer 任务 id"})
+def agent_stop(ctx, args):
+    id = int(args["id"])
+    agents.stop(ctx.store, id)
+    return {"task": actions.task_dict(ctx.store.task(id)), "agent_runs": _runs(ctx.store, id)}
+
+
+@op("tasks.agent_merge", "POST", r"/api/tasks/(?P<id>\d+)/agent/merge", "write",
+    "把任务的 agent 分支合并到本地仓库当前分支（不推送远端），清理 worktree 并标记任务完成", web_only=True,
+    params={"id*": "integer 任务 id"})
+def agent_merge(ctx, args):
+    return agents.merge(ctx.store, ctx.config, int(args["id"]))
 
 
 @op("tasks.agent_cleanup", "POST", r"/api/tasks/(?P<id>\d+)/agent/cleanup", "write",

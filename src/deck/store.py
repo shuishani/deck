@@ -599,6 +599,12 @@ class Store:
             "SELECT l.message FROM task_messages l LEFT JOIN messages m ON m.id = l.message"
             " WHERE l.task = ? ORDER BY m.sent_at IS NULL, m.sent_at, l.message", (task,))]
 
+    def task_messages_added_since(self, task: int, since: str) -> list[int]:
+        """since 之后新挂到这个任务上的消息编号。"""
+        return [row[0] for row in self.db.execute(
+            "SELECT message FROM task_messages WHERE task = ? AND added_at > ? ORDER BY added_at, message",
+            (task, since))]
+
     def link_task_message(self, task: int, message: int, actor: str) -> bool:
         with self.db:
             return self.db.execute(

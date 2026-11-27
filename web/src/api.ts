@@ -43,10 +43,22 @@ export interface AgentRun {
   finished_at: string | null
 }
 
+export interface AgentRisk {
+  level: 'L0' | 'L1' | 'L2' | 'L3'
+  label: string
+  reasons: string[]
+  files: number
+  added: number
+  deleted: number
+  sensitive_files: string[]
+}
+
 export interface AgentDiff {
   branch: string | null
   worktree_exists: boolean
   commits: string[]
+  sensitive_files: string[]
+  risk: AgentRisk | null
   stat: string
   patch: string
   truncated: boolean
@@ -593,8 +605,11 @@ export const api = {
   updateTask: (id: number, body: TaskInput) => request<{ task: Task }>('POST', `/tasks/${id}`, body),
   removeTask: (id: number) => request<unknown>('DELETE', `/tasks/${id}`),
   task: (id: number) => request<{ task: Task; messages: Message[]; missing: number[]; agent_runs: AgentRun[] }>('GET', `/tasks/${id}`),
-  startAgent: (id: number) => request<{ task: Task; agent_runs: AgentRun[] }>('POST', `/tasks/${id}/agent`),
+  startAgent: (id: number, feedback?: string) =>
+    request<{ task: Task; agent_runs: AgentRun[] }>('POST', `/tasks/${id}/agent`, feedback ? { feedback } : undefined),
+  stopAgent: (id: number) => request<{ task: Task; agent_runs: AgentRun[] }>('POST', `/tasks/${id}/agent/stop`),
   agentDiff: (id: number) => request<AgentDiff>('GET', `/tasks/${id}/agent/diff`),
+  mergeAgentBranch: (id: number) => request<{ merged: boolean; branch: string; target: string }>('POST', `/tasks/${id}/agent/merge`),
   cleanupAgentWorktree: (id: number) => request<{ removed: boolean }>('POST', `/tasks/${id}/agent/cleanup`),
   linkTaskMessages: (id: number, messages: number[]) =>
     request<{ task: Task }>('POST', `/tasks/${id}/messages`, { message_ids: messages }),

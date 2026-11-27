@@ -28,6 +28,7 @@ def setup(store, config, tmp_path, monkeypatch):
     task = actions.add_task(store, {'title': '导出失败', 'project': 'app', 'source_message_id': 1})
     announced = []
     monkeypatch.setattr('deck.notify.announce', lambda _store, kind, title, text: announced.append((title, text)))
+    monkeypatch.setattr('deck.notify.urgent', lambda _store, kind, title, text: announced.append((title, text)))
 
     def cli(script):
         path = tmp_path / 'claude'
@@ -88,18 +89,24 @@ def test_runs_in_its_own_worktree_and_hands_back_for_review(store, config, setup
     # 查看 diff（含提交和补丁），清理 worktree 后分支仍保留、仍可看 diff。
     shown = agents.diff(store, setup['task'])
     assert shown['worktree_exists'] and len(shown['commits']) == 1 and '+fix' in shown['patch']
+    assert shown['risk']['level'] == 'L0' and shown['risk']['files'] == 1 and shown['risk']['added'] == 1
     assert agents.cleanup_worktree(store, config, setup['task']) == {'removed': True}
     after = agents.diff(store, setup['task'])
     assert not after['worktree_exists'] and '+fix' in after['patch']
     assert subprocess.run(['git', '-C', str(setup['repo']), 'worktree', 'list'], capture_output=True, text=True).stdout.count('\n') == 1
-    # 如果 AI 已就绪，agent 跑完自动起草回群进展并附在推送里。
+    # 如果 AI 已就绪，agent 跑完自动起草回群进展并附在推送里；支持带修改意见重跑和本地合并。
     monkeypatch.setattr('deck.ai.ready', lambda _store: True)
     monkeypatch.setattr('deck.ai.draft', lambda _store, _config, _mid, _inst: {'draft': '已定位到导出按钮的问题，修复方案待审阅后发布。'})
-    again2 = agents.start(store, config, setup['task'])
+    again2 = agents.start(store, config, setup['task'], feedback='请顺便把提示文案改短')
     os.waitpid(again2['pid'], 0)
     agents.check_once(store, config)
+    assert '请顺便把提示文案改短' in (folder / 'args.txt').read_text()
     assert store.reply_drafts([1])[1]['text'] == '已定位到导出按钮的问题，修复方案待审阅后发布。'
     assert '建议回群' in setup['announced'][-1][1] and '待审阅后发布' in setup['announced'][-1][1]
+    merged = agents.merge(store, config, setup['task'])
+    assert merged == {'merged': True, 'branch': f"deck/task-{setup['task']}", 'target': 'main'}
+    assert store.task(setup['task'])['status'] == 'done'
+    assert (setup['repo'] / 'fix.txt').read_text().strip() == 'fix'
 
 
 def test_failures_timeouts_and_interrupted_starts_are_visible(store, config, setup):
@@ -122,10 +129,15 @@ def test_failures_timeouts_and_interrupted_starts_are_visible(store, config, set
     # 整个进程组已被结束（不是本进程的子进程，只能看它还在不在）。
     assert not agents._alive(run['pid'])
     assert '已结束' in store.agent_runs()[0]['error']
-    # deck 在启动途中中断：下次启动时标为结果未知。
+    # deck 在启动途中中断：下次启动时标为结果未知；运行中支持手动停止。
     stuck = store.add_agent_run(setup['task'], 'me')
     agents.Checker()(store, config)
     assert next(r for r in store.agent_runs() if r['id'] == stuck)['status'] == 'unknown'
+    running = agents.start(store, config, setup['task'])
+    assert agents.stop(store, setup['task']) == {'stopped': True, 'run': running['id']}
+    os.waitpid(running['pid'], 0)
+    assert not agents._alive(running['pid']) and store.task(setup['task'])['status'] == 'todo'
+    assert store.agent_run(running['id'])['error'] == '负责人已手动停止'
 
 
 def test_permission_hook_waits_for_owner_decision_and_expires_on_timeout(store, config, setup):

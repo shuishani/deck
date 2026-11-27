@@ -2,7 +2,7 @@
 from http import HTTPStatus
 from urllib.parse import unquote
 
-from .. import actions
+from .. import actions, reports
 from ..adapters import SOURCES
 from ..sync import sync
 from . import PROJECT, ApiError, only, op, shapes
@@ -31,6 +31,21 @@ def update_project(ctx, args):
 def remove_project(ctx, args):
     actions.remove_project(ctx.store, unquote(args["project_key"]))
     return {"ok": True}
+
+
+@op("projects.weekly", "GET", r"/api/projects/weekly", "read",
+    "每周项目汇总：最近 days 天已完成/新建/待审阅/逾期任务和 agent 运行统计",
+    params={"project": PROJECT, "days": "integer 天数，默认 7"})
+def project_weekly(ctx, args):
+    return reports.weekly_summary(ctx.store, args.get("project") or None, days=int(args.get("days") or 7))
+
+
+@op("projects.release_notes", "GET", r"/api/projects/(?P<project_key>[^/]+)/release-notes", "read",
+    "发版更新说明素材：项目仓库最近提交、已完成任务与关联会话",
+    params={"project_key*": PROJECT, "since": "string 起始时间（ISO 或 YYYY-MM-DD）", "days": "integer 未给 since 时的天数，默认 7"})
+def project_release_notes(ctx, args):
+    return reports.release_notes(ctx.store, unquote(args["project_key"]), since=str(args.get("since") or ""),
+                                 days=int(args.get("days") or 7))
 
 
 @op("conversations.list", "GET", r"/api/conversations", "read",
