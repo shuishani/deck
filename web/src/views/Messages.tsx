@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Check, ListPlus, MessagesSquare, Search, Sparkles } from 'lucide-react'
+import { Check, ListPlus, MessagesSquare, Search, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { api, type AttentionThread, type OverviewConversation, type Source, errorText } from '../api'
 import { ChatView } from '../components/ChatView'
@@ -70,6 +70,8 @@ function MessagesPane({
   const [mode, setMode] = useState<Mode>('conversations')
   const [focus, setFocus] = useState<number | undefined>()
   const [filter, setFilter] = useState<ConversationFilter>({ ...NO_FILTER, project: initialProject ?? 'all' })
+  const [showFilters, setShowFilters] = useState(!!initialProject)
+  const hasExtraFilter = !!filter.query || filter.project !== 'all'
 
   const projectPool = conversations
   const projectName = (key: string) => overview?.find((p) => p.key === key)?.name ?? key
@@ -101,36 +103,55 @@ function MessagesPane({
         <ResizeHandle size={LIST} label="调整消息列表宽度" />
         {toolbar}
         <div className={clsx('space-y-2 border-b border-stone-100 px-3 pb-2.5 max-md:space-y-2.5 max-md:px-4 max-md:pb-3 dark:border-stone-800', !toolbar && 'pt-3')}>
-          <div className="grid grid-cols-2 gap-1 rounded-lg bg-stone-100 p-1 dark:bg-stone-800/70" role="tablist">
-            {(
-              [
-                ['conversations', '会话', 0],
-                ['awaiting', '需回复', items.length],
-              ] as const
-            ).map(([id, label, count]) => (
+          <div className="flex items-center gap-1.5">
+            <div className="grid flex-1 grid-cols-2 gap-1 rounded-lg bg-stone-100 p-1 dark:bg-stone-800/70" role="tablist">
+              {(
+                [
+                  ['conversations', '会话', 0],
+                  ['awaiting', '需回复', items.length],
+                ] as const
+              ).map(([id, label, count]) => (
+                <button
+                  key={id}
+                  role="tab"
+                  aria-selected={mode === id}
+                  onClick={() => setMode(id)}
+                  className={clsx(
+                    'inline-flex items-center justify-center gap-1 rounded-md py-1 text-fs12 font-medium transition-colors max-md:h-8 max-md:py-0',
+                    mode === id
+                      ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-900 dark:text-stone-100'
+                      : 'text-stone-500 hover:text-stone-700 dark:hover:text-stone-300',
+                  )}
+                >
+                  {label}
+                  {count > 0 && <span className="text-stone-400 tabular-nums">{count}</span>}
+                </button>
+              ))}
+            </div>
+            {mode === 'conversations' && (
               <button
-                key={id}
-                role="tab"
-                aria-selected={mode === id}
-                onClick={() => setMode(id)}
+                type="button"
+                onClick={() => setShowFilters((v) => !v)}
+                aria-expanded={showFilters || hasExtraFilter}
+                aria-label="筛选会话"
+                title="按名称或项目筛选"
                 className={clsx(
-                  'inline-flex items-center justify-center gap-1 rounded-md py-1 text-fs12 font-medium transition-colors max-md:h-8 max-md:py-0',
-                  mode === id
-                    ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-900 dark:text-stone-100'
-                    : 'text-stone-500 hover:text-stone-700 dark:hover:text-stone-300',
+                  'inline-flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors md:hidden',
+                  showFilters || hasExtraFilter
+                    ? 'bg-accent-50 text-accent-700 dark:bg-accent-500/15 dark:text-accent-400'
+                    : 'bg-stone-100 text-stone-500 dark:bg-stone-800/70 dark:text-stone-400',
                 )}
               >
-                {label}
-                {count > 0 && <span className="text-stone-400 tabular-nums">{count}</span>}
+                <SlidersHorizontal className="size-4" />
               </button>
-            ))}
+            )}
           </div>
           <ConversationFilterBar
             conversations={projectPool}
             value={filter}
             onChange={setFilter}
             projects={(overview ?? []).map((p) => ({ key: p.key, name: p.name }))}
-            fields={mode === 'conversations' ? undefined : ['source']}
+            fields={mode === 'conversations' && (desktop || showFilters || hasExtraFilter) ? undefined : ['source']}
             counts={
               mode === 'conversations'
                 ? undefined

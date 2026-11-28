@@ -118,8 +118,13 @@ def test_replacing_links_is_atomic_idempotent_and_keeps_messages(store, linked):
         link(store, 999, [])
     with pytest.raises(LookupError):
         actions.set_project_conversations(store, "nope", [])
-    # 项目下还有关联会话时不能删除。
-    with pytest.raises(ValueError):
+    # 删除仍有关联会话和任务的项目时自动解绑，消息和任务均保留。
+    task = actions.add_task(store, {"title": "运维巡检", "project": "ops"})
+    actions.remove_project(store, "ops")
+    assert store.project("ops") is None
+    assert store.conversation_projects(free) == ["mx"]
+    assert store.task(task["id"])["project"] is None
+    with pytest.raises(LookupError):
         actions.remove_project(store, "ops")
 
 

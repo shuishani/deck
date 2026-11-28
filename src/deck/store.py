@@ -125,12 +125,14 @@ class Store:
             with self.db:
                 self.db.execute(f"UPDATE projects SET {columns} WHERE key = ?", [*fields.values(), key])
 
-    def remove_project(self, key: str) -> bool:
+    def remove_project(self, key: str) -> tuple[int, int] | None:
         with self.transaction():
-            return self.db.execute(
-                "DELETE FROM projects WHERE key = ?"
-                " AND NOT EXISTS (SELECT 1 FROM project_conversations WHERE project = ?)"
-                " AND NOT EXISTS (SELECT 1 FROM tasks WHERE project = ?)", (key, key, key)).rowcount > 0
+            if not self.project(key):
+                return None
+            unlinked = self.db.execute("DELETE FROM project_conversations WHERE project = ?", (key,)).rowcount
+            detached = self.db.execute("UPDATE tasks SET project = NULL WHERE project = ?", (key,)).rowcount
+            self.db.execute("DELETE FROM projects WHERE key = ?", (key,))
+            return unlinked, detached
 
     def projects(self) -> list[sqlite3.Row]:
         return self.db.execute("SELECT * FROM projects ORDER BY key").fetchall()

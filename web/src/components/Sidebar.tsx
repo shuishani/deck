@@ -243,7 +243,7 @@ export function MobileTabs({ route }: { route: Route }) {
   const section = sectionOf(route)
   const active = section === 'log' ? 'settings' : section
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden dark:border-stone-800 dark:bg-stone-900/95 [body:has([data-conversation])_&]:hidden">
+    <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden dark:border-stone-800 dark:bg-stone-900/95 [body:has([data-subpage])_&]:hidden">
       {items.map((item) => (
         <a
           key={item.id}

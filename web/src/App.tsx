@@ -20,7 +20,6 @@ import { Messages } from './views/Messages'
 
 const Projects = deferred(() => import('./views/Projects').then((module) => module.Projects), '项目')
 const ProjectHome = deferred(() => import('./views/ProjectHome').then((module) => module.ProjectHome), '项目详情')
-const ProjectSettings = deferred(() => import('./views/ProjectSettings').then((module) => module.ProjectSettings), '项目设置')
 const Tasks = deferred(() => import('./views/Tasks').then((module) => module.Tasks), '任务')
 const LogPage = deferred(() => import('./views/Log').then((module) => module.LogPage), '日志')
 const Settings = deferred(() => import('./views/settings/Settings').then((module) => module.Settings), '设置')
@@ -140,8 +139,8 @@ export default function App() {
     <DeckProvider actions={actions} data={data} ui={ui}>
       <div className="flex h-dvh">
         <Sidebar route={route} />
-        {/* 手机上打开会话时让出底栏，底部安全区由输入栏统一处理。 */}
-        <main className="flex min-w-0 flex-1 flex-col max-md:pb-[calc(64px+env(safe-area-inset-bottom))] max-md:[body:has([data-conversation])_&]:pb-0">
+        {/* 手机上打开二级页时收起底栏，底部安全区由页内滚动区或输入栏统一处理。 */}
+        <main className="flex min-w-0 flex-1 flex-col max-md:pb-[calc(64px+env(safe-area-inset-bottom))] max-md:[body:has([data-subpage])_&]:pb-0">
           {connection !== 'online' && (
             <div role="status" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-fs12 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
               <span>{connection === 'connecting' ? '正在连接 deck…' : '网络暂时中断，正在自动重连；登录和未发送内容会保留'}</span>
@@ -152,7 +151,7 @@ export default function App() {
           {route.name === 'tasks' && <Tasks project={route.project} />}
           {route.name === 'projects' && <Projects />}
           {route.name === 'project' && <ProjectHome key={route.key} projectKey={route.key} />}
-          {route.name === 'project-settings' && <ProjectSettings key={route.key} projectKey={route.key} />}
+          {route.name === 'project-settings' && <ProjectHome key={`${route.key}:settings`} projectKey={route.key} initialTab="settings" />}
           {route.name === 'log' && (mobile ? <Settings tab="log" /> : <LogPage />)}
           {route.name === 'settings' && <Settings tab={route.tab} source={route.source} />}
         </main>

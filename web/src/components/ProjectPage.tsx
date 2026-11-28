@@ -1,17 +1,16 @@
-import { FolderGit2, FolderX, Settings2 } from 'lucide-react'
+import { FolderGit2, FolderX } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Project } from '../api'
 import { href } from '../router'
 import { useData } from '../state'
 import { EmptyState, ErrorBar, Skeleton } from './Feedback'
-import { Page, PageHeader, iconButton } from './PageHeader'
+import { Page, PageHeader } from './PageHeader'
 import { RepoPath } from './Tags'
 import { Button } from './ui'
 
-/** 项目概况与设置共用加载、错误和不存在状态。 */
-export function ProjectPage({ projectKey, settings = false, children }: {
+/** 项目页外壳：统一加载、错误与不存在状态。 */
+export function ProjectPage({ projectKey, children }: {
   projectKey: string
-  settings?: boolean
   children: (project: Project) => ReactNode
 }) {
   const { overview, overviewError, reloadOverview } = useData()
@@ -28,23 +27,20 @@ export function ProjectPage({ projectKey, settings = false, children }: {
     </div>
   )
   return (
-    <Page header={
-      <PageHeader
-        back={settings ? { href: href({ name: 'project', key: project.key }), label: project.name } : { href: href({ name: 'projects' }), label: '项目' }}
-        title={settings ? '项目设置' : (
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate" title={project.name}>{project.name}</span>
-            <a href={href({ name: 'project-settings', key: project.key })} aria-label="项目设置" title="项目设置" className={`${iconButton} shrink-0`}>
-              <Settings2 className="size-4" />
-            </a>
-          </span>
-        )}
-        subtitle={project.repo ? (
-          <span className="flex min-w-0 items-center gap-1 font-mono"><FolderGit2 className="size-3 shrink-0" /><RepoPath path={project.repo} /></span>
-        ) : '未关联仓库'}
-        syncProject={project.key}
-      />
-    }>
+    <Page
+      subpage
+      wide
+      header={
+        <PageHeader
+          back={{ href: href({ name: 'projects' }), label: '项目' }}
+          title={project.name}
+          subtitle={project.repo ? (
+            <span className="flex min-w-0 items-center gap-1 font-mono"><FolderGit2 className="size-3 shrink-0" /><RepoPath path={project.repo} /></span>
+          ) : undefined}
+          syncProject={project.key}
+        />
+      }
+    >
       {children(project)}
     </Page>
   )

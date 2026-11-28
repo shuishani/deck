@@ -41,13 +41,15 @@ export function AssistThread({ onNavigate, draft, empty }: {
   // 已发出、还没回来的问题：先显示在对话里，回来后由服务端记录替换。
   const [asking, setAsking] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
-  const seenVersion = useRef(versions.assistant)
+  // 只响应服务端版本变化（钉钉群对话或后台管家/agent 更新），不因本地 bump 重复拉取。
+  const serverVersion = versions.assistant.split(':')[0]
+  const seenVersion = useRef(serverVersion)
   const [retryTick, setRetryTick] = useState(0)
 
   // 切回前台或网络恢复时，若有尚未成功同步的新版本，立刻重试一次。
   useEffect(() => {
     const kick = () => {
-      if (document.visibilityState === 'visible' && seenVersion.current !== versions.assistant) {
+      if (document.visibilityState === 'visible' && seenVersion.current !== serverVersion) {
         setRetryTick((n) => n + 1)
       }
     }
@@ -59,13 +61,13 @@ export function AssistThread({ onNavigate, draft, empty }: {
       window.removeEventListener('focus', kick)
       document.removeEventListener('visibilitychange', kick)
     }
-  }, [versions.assistant])
+  }, [serverVersion])
 
   // 钉钉群对话或后台管家/agent 更新了记录时自动刷新；只在拉取成功后推进 seenVersion，
   // 失败或被打断时保留未同步状态，切回前台或重连时自动补拉。
   useEffect(() => {
-    if (versions.assistant === seenVersion.current || pending !== null) return
-    const target = versions.assistant
+    if (serverVersion === seenVersion.current || pending !== null) return
+    const target = serverVersion
     let cancelled = false
     void api.assistant().then((next) => {
       if (cancelled) return
@@ -76,7 +78,7 @@ export function AssistThread({ onNavigate, draft, empty }: {
       // 后台刷新失败不打断当前页面；保留 seenVersion，切回前台、重连或下次版本变化时自动重试。
     })
     return () => { cancelled = true }
-  }, [versions.assistant, pending, retryTick, setData])
+  }, [serverVersion, pending, retryTick, setData])
 
   useEffect(() => {
     if (!draft) return
@@ -106,7 +108,7 @@ export function AssistThread({ onNavigate, draft, empty }: {
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 
   function accept(next: AssistantView) {
-    seenVersion.current = versions.assistant
+    seenVersion.current = serverVersion
     setData(next)
     setNeedsRefresh(false)
   }

@@ -66,12 +66,12 @@ def update_project(store: Store, key: str, data: dict) -> Row:
 
 
 def remove_project(store: Store, key: str) -> None:
-    """只删除空项目，不连带删除会话或任务。"""
-    if not store.project(key):
+    """删除项目并自动解除会话与任务关联，保留消息和任务数据。"""
+    result = store.remove_project(key)
+    if result is None:
         raise LookupError("项目不存在")
-    if not store.remove_project(key):
-        raise ValueError("项目下还有关联会话或任务，请先取消关联或移走任务后再删除")
-    store.audit("me", "project.remove", key, {}, "ok")
+    unlinked, detached = result
+    store.audit("me", "project.remove", key, {"unlinked_conversations": unlinked, "detached_tasks": detached}, "ok")
 
 
 def _project_keys(store: Store, value) -> list[str]:

@@ -1,7 +1,8 @@
+import clsx from 'clsx'
 import { Plus } from 'lucide-react'
 import { Page, PageHeader } from '../components/PageHeader'
 import { TaskBoard } from '../components/TaskBoard'
-import { Button, Select } from '../components/ui'
+import { Button } from '../components/ui'
 import { navigate } from '../router'
 import { useActions, useData } from '../state'
 
@@ -10,6 +11,11 @@ export function Tasks({ project }: { project?: string }) {
   const { openTask } = useActions()
   const current = overview?.find((item) => item.key === project)
   const open = tasks?.filter((task) => task.status !== 'done' && (!project || task.project === project)).length
+  const filters = [
+    { id: '', label: '全部' },
+    ...(project && overview && !current ? [{ id: project, label: `项目「${project}」不存在` }] : []),
+    ...(overview ?? []).map((item) => ({ id: item.key, label: item.name })),
+  ]
 
   return (
     <Page
@@ -25,20 +31,29 @@ export function Tasks({ project }: { project?: string }) {
             </Button>
           }
         >
-          <div className="px-4 pb-3 md:px-6">
-            <Select
-              field
-              value={project ?? ''}
-              options={[
-                { id: '', label: '全部项目' },
-                ...(project && overview && !current ? [{ id: project, label: `项目「${project}」不存在` }] : []),
-                ...(overview ?? []).map((item) => ({ id: item.key, label: item.name })),
-              ]}
-              onChange={(project) => navigate({ name: 'tasks', project: project || undefined })}
-              label="按项目筛选"
-              className="w-full sm:!w-64"
-            />
-          </div>
+          {filters.length > 1 && (
+            <div role="group" aria-label="按项目筛选" className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 pb-2.5 md:px-6">
+              {filters.map((item) => {
+                const active = (project ?? '') === item.id
+                return (
+                  <button
+                    key={item.id || '__all__'}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => navigate({ name: 'tasks', project: item.id || undefined })}
+                    className={clsx(
+                      'shrink-0 rounded-full px-3 py-1 text-fs12 font-medium transition-colors',
+                      active
+                        ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900'
+                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200/70 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-stone-700',
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </PageHeader>
       }
     >

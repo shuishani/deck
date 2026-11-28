@@ -123,9 +123,9 @@ export function Dialog({
             <X className="size-4" />
           </button>
         </div>
-        <div className="scroll-thin overflow-y-auto px-5 py-4">{children}</div>
+        <div className={clsx('scroll-thin overflow-y-auto px-5 py-4', !footer && 'max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]')}>{children}</div>
         {footer && (
-          <div className="flex justify-end gap-2 border-t border-stone-100 px-5 py-3 dark:border-stone-800">{footer}</div>
+          <div className="flex justify-end gap-2 border-t border-stone-100 px-5 py-3 max-sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-stone-800">{footer}</div>
         )}
       </div>
     </div>

@@ -103,13 +103,15 @@ export function PageHeader({
   )
 }
 
-export function Page({ header, children, wide }: { header: ReactNode; children: ReactNode; wide?: boolean }) {
+export function Page({ header, children, wide, subpage }: { header: ReactNode; children: ReactNode; wide?: boolean; subpage?: boolean }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div data-subpage={subpage ? '' : undefined} className="flex min-h-0 flex-1 flex-col">
       {header}
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         {/* 靠左对齐，和页头标题同一条左边线。 */}
-        <div className={clsx('px-4 py-6 md:px-6', wide ? 'max-w-7xl' : 'max-w-6xl')}>{children}</div>
+        <div className={clsx('px-4 pt-5 md:px-6 md:py-6', subpage ? 'pb-[calc(1.5rem+env(safe-area-inset-bottom))]' : 'pb-6', wide ? 'max-w-7xl' : 'max-w-6xl')}>
+          {children}
+        </div>
       </div>
     </div>
   )

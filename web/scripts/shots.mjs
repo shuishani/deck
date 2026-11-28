@@ -238,7 +238,10 @@ const PAGES = [
     await page.getByText('不跨设备保留', { exact: false }).last().waitFor()
     await noOverflow(page)
   } },
-  { name: 'messages-project-filter', hash: '#/messages', act: (page) => page.getByLabel('按项目筛选').first().click() },
+  { name: 'messages-project-filter', hash: '#/messages', act: async (page) => {
+    if (page.viewportSize().width < 768) await page.getByRole('button', { name: '筛选会话', exact: true }).click()
+    await page.getByLabel('按项目筛选').first().click()
+  } },
   { name: 'tasks', hash: '#/tasks' },
   { name: 'task-detail', hash: '#/tasks', act: async (page) => {
     await page.getByText('登录页白屏排查').first().click()
@@ -264,26 +267,21 @@ const PAGES = [
   } },
   { name: 'projects', hash: '#/projects' },
   { name: 'project-overview', hash: '#/projects/mx', act: async (page) => {
-    // 项目提供背景与概况，不重复消息操作列表或任务看板。
-    for (const name of ['项目背景', '工作概况']) await page.getByRole('heading', { name, exact: true }).waitFor()
-    assert.equal(await page.getByRole('group', { name: '处理这一项' }).count(), 0)
-    assert.equal(await page.locator('article').count(), 0)
-    await page.getByRole('link', { name: '管理任务', exact: true }).waitFor()
+    // 项目内直接分「任务 / 会话 / 设置」页签，不再跳去其他主 Tab。
+    await page.getByRole('tab', { name: /^任务/ }).waitFor()
+    await page.getByRole('tab', { name: /^会话/ }).click()
     await page.getByRole('list', { name: '关联会话', exact: true }).getByRole('link', { name: /management-x-dev-TEST/ }).waitFor()
   } },
   { name: 'project-conversation-settings', hash: '#/projects/mx', act: async (page) => {
+    await page.getByRole('tab', { name: /^会话/ }).click()
     await page.getByRole('button', { name: 'management-x-dev-TEST 的会话设置', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('radiogroup', { name: '需回复范围', exact: true }).waitFor()
     assert.equal(await dialog.getByRole('checkbox', { name: 'Management-X', exact: true }).isChecked(), true)
   } },
   { name: 'project-delivery', hash: '#/projects/delivery' },
-  { name: 'project-messages-open', hash: '#/projects/mx', act: async (page) => {
-    await page.getByRole('link', { name: '查看消息', exact: true }).click()
-    await page.waitForURL(/#\/messages\?project=mx/)
-    await page.getByRole('button', { name: '按项目筛选', exact: true }).waitFor()
-  } },
-  ...['#/projects/mx', '#/projects/mx/settings'].map((hash) => ({ name: `project-associations-${hash.endsWith('settings') ? 'settings' : 'overview'}`, hash, act: async (page) => {
+  { name: 'project-associations-overview', hash: '#/projects/mx', act: async (page) => {
+    await page.getByRole('tab', { name: /^会话/ }).click()
     await page.getByRole('button', { name: '关联会话', exact: true }).click()
     const dialog = page.getByRole('dialog')
     // 分页每页 7 个：先搜索再找。
@@ -292,12 +290,11 @@ const PAGES = [
     assert.equal(await dialog.getByRole('checkbox', { name: '王芳', exact: true }).isChecked(), true)
     assert.equal(await dialog.getByRole('tab', { name: '钉钉', exact: true }).count(), 0)
     await dialog.getByRole('button', { name: '保存', exact: true }).waitFor()
-  } })),
+  } },
   { name: 'project-settings-delete', hash: '#/projects/mx', act: async (page) => {
-    await page.getByRole('link', { name: '项目设置' }).click()
-    await page.waitForURL(/#\/projects\/mx\/settings/)
+    await page.getByRole('tab', { name: /^设置/ }).click()
     await page.getByRole('button', { name: '删除项目', exact: true }).click()
-    await page.getByRole('dialog').getByText('请先取消会话关联', { exact: false }).waitFor()
+    await page.getByRole('dialog').getByText('将自动解除所有会话关联', { exact: false }).waitFor()
   } },
   { name: 'log', hash: '#/log' },
   { name: 'settings-connections', hash: '#/settings', act: async (page) => {

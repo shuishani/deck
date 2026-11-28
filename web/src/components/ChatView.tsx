@@ -240,7 +240,7 @@ export function ChatView({ conversation, chosen, onBack, focus, anchored, projec
   }
 
   return (
-    <section data-conversation className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-stone-950">
+    <section data-conversation data-subpage className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-stone-950">
       <header className="flex min-h-14 shrink-0 items-center gap-2.5 border-b border-stone-200 px-3 py-2 md:px-5 dark:border-stone-800">
         {onBack && (
           <button onClick={onBack} className="-ml-1 rounded-md p-1 text-stone-500 md:hidden" aria-label="返回">
