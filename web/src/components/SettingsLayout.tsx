@@ -88,7 +88,7 @@ export function SaveBar({ busy, disabled, error, message = '有未保存的修�
     <div
       className={clsx(
         'flex items-center gap-2 bg-stone-50 px-4 py-2.5 dark:bg-stone-800/40',
-        floating && 'sticky bottom-0 z-10 overflow-hidden rounded-xl border border-stone-200 shadow-lg dark:border-stone-700',
+        floating && 'sticky bottom-3 z-10 overflow-hidden rounded-xl border border-stone-200 shadow-lg dark:border-stone-700',
       )}
     >
       <p role={error ? 'alert' : 'status'} className={clsx('min-w-0 flex-1 text-fs12', error ? 'text-red-600 dark:text-red-400' : 'text-stone-500')}>{error ?? message}</p>
@@ -107,7 +107,7 @@ export function SaveBar({ busy, disabled, error, message = '有未保存的修�
 }
 
 export const numberInput =
-  'h-8 w-20 rounded-lg border border-stone-200 bg-white px-2.5 text-right text-fs13 text-stone-900 tabular-nums outline-none dark:text-stone-100 focus:border-accent-500 focus:ring-2 focus:ring-accent-500/20 dark:border-stone-700 dark:bg-stone-950'
+  'h-8 w-20 rounded-lg border border-stone-200 bg-white px-2.5 text-left text-fs13 text-stone-900 tabular-nums outline-none max-md:h-10 dark:text-stone-100 focus:border-accent-500 focus:ring-2 focus:ring-accent-500/20 dark:border-stone-700 dark:bg-stone-950'
 
 /** 保存设置：成功后提示并刷新，失败把原因留给保存条显示。 */
 export function useSettingsSave() {

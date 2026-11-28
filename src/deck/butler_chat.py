@@ -4,7 +4,7 @@
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import agents, assistant, notify
+from . import agents, ai, assistant, content, notify
 from .adapters import adapter_for
 from .config import Config
 from .labels import BOT_NAME
@@ -24,13 +24,15 @@ def _for_dingtalk(text: str) -> str:
 
 
 def _ask(store: Store, config: Config, row) -> str:
-    text = row["text"].strip()
+    clean, _ = content.parse(row["source"], row["raw"], row["text"])
+    text = (clean or row["text"]).strip()
     restart = text.startswith(_RESTART)
     question = text.removeprefix(_RESTART).lstrip(" ：:，,") if restart else text
+    images = ai.image_parts(store, config, [row])
     turns = store.assistant_turns()
     try:
         view = assistant.discuss(store, config, question, f"dingtalk-{row['id']}", turns[-1]["id"] if turns else None,
-                                 restart=restart)
+                                 restart=restart, images=images)
     except ValueError as error:  # 含对话已前移、需要新一轮、AI 未就绪；都没调用模型。
         hint = "发「新一轮 + 问题」开始新一轮。" if "新一轮" in str(error) else ""
         return f"没能回答：{notify.escape(str(error), 300)}。{hint}"

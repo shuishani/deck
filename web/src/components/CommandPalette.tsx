@@ -1,10 +1,11 @@
 import clsx from 'clsx'
-import { ArrowRight, FolderKanban, ListTodo, MessageSquare, MessagesSquare, ScrollText, Search, Settings } from 'lucide-react'
+import { ArrowRight, FolderKanban, ListTodo, MessageSquare, MessagesSquare, ScrollText, Search, Settings, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type MessageSearchResult, errorText } from '../api'
 import { shortTime } from '../format'
 import { href, type Route } from '../router'
-import { projectNamesOf, useData } from '../state'
+import { projectNamesOf, useActions, useData } from '../state'
+import { statusLabel } from '../tasks'
 import { SourceBadge } from './SourceBadge'
 import { useBackToClose } from './ui'
 
@@ -14,7 +15,8 @@ interface Item {
   label: ReactNode
   hint?: ReactNode
   icon: ReactNode
-  to: Route
+  to?: Route
+  onSelect?: () => void
   text: string
 }
 
@@ -30,7 +32,8 @@ const pages: { label: string; icon: ReactNode; to: Route }[] = [
 ]
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { overview, conversations } = useData()
+  const { overview, conversations, tasks } = useData()
+  const { openTaskDetail } = useActions()
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<MessageSearchResult['hits']>([])
   const [cursor, setCursor] = useState<string | null>(null)
@@ -133,6 +136,21 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         })
     }
     if (q) {
+      for (const task of tasks ?? []) {
+        const text = `${task.title} ${task.description} #${task.id}`
+        if (match(text)) {
+          const projectName = task.project ? (overview?.find((p) => p.key === task.project)?.name ?? task.project) : null
+          result.push({
+            id: `task:${task.id}`,
+            section: '任务',
+            label: task.title,
+            hint: [statusLabel(task.status), projectName].filter(Boolean).join(' · '),
+            icon: <ListTodo className="size-4" />,
+            onSelect: () => openTaskDetail(task.id),
+            text,
+          })
+        }
+      }
       for (const { message, excerpt } of hits)
         result.push({
           id: `message:${message.id}`,
@@ -145,26 +163,30 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         })
     }
     return result
-  }, [query, overview, conversations, hits])
+  }, [query, overview, conversations, tasks, hits, openTaskDetail])
 
-  useBackToClose(open, onClose)
+  const zIndex = useBackToClose(open, onClose)
   useEffect(() => setIndex(0), [query])
 
   if (!open) return null
 
   function go(item: Item | undefined) {
     if (!item) return
-    window.location.hash = href(item.to)
+    if (item.onSelect) {
+      item.onSelect()
+      return
+    }
+    if (item.to) window.location.hash = href(item.to)
     onClose()
   }
 
   let lastSection = ''
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-[12vh]">
-      <div className="absolute inset-0 bg-stone-900/30 backdrop-blur-[2px] dark:bg-black/50" onClick={onClose} />
-      <div className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl dark:border-stone-800 dark:bg-stone-900">
-        <div className="flex items-center gap-2.5 border-b border-stone-100 px-4 dark:border-stone-800">
-          <Search className="size-4 text-stone-400" />
+    <div style={{ zIndex }} className="fixed inset-0 flex items-start justify-center p-0 sm:p-4 sm:pt-[12vh]">
+      <div className="absolute inset-0 bg-stone-900/30 backdrop-blur-[2px] max-sm:hidden dark:bg-black/50" onClick={onClose} />
+      <div className="relative flex w-full max-w-xl flex-col overflow-hidden bg-white max-sm:h-dvh sm:rounded-2xl sm:border sm:border-stone-200 sm:shadow-2xl dark:bg-stone-900 sm:dark:border-stone-800">
+        <div className="flex items-center gap-2 border-b border-stone-100 px-3 sm:px-4 dark:border-stone-800">
+          <Search className="size-4 shrink-0 text-stone-400" />
           <input
             ref={input}
             value={query}
@@ -179,14 +201,34 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                 setIndex((i) => Math.max(i - 1, 0))
               } else if (event.key === 'Enter') go(items[index])
             }}
-            placeholder="搜索消息、会话、项目或页面"
-            className="h-12 flex-1 bg-transparent text-fs15 outline-none placeholder:text-stone-400"
+            placeholder="搜索消息、任务、会话或项目"
+            className="h-12 min-w-0 flex-1 bg-transparent text-fs15 outline-none placeholder:text-stone-400"
           />
-          <kbd className="rounded border border-stone-200 px-1.5 text-fs12 text-stone-400 dark:border-stone-700">esc</kbd>
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('')
+                input.current?.focus()
+              }}
+              className="rounded-md p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-600 dark:hover:bg-stone-800"
+              aria-label="清空搜索"
+            >
+              <X className="size-4" />
+            </button>
+          )}
+          <kbd className="rounded border border-stone-200 px-1.5 text-fs12 text-stone-400 max-sm:hidden dark:border-stone-700">esc</kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            className="shrink-0 rounded-md px-2 py-1.5 text-fs14 font-medium text-stone-600 hover:bg-stone-100 sm:hidden dark:text-stone-300 dark:hover:bg-stone-800"
+          >
+            取消
+          </button>
         </div>
-        <p className="px-4 pt-2 text-fs12 text-stone-400">消息检索本地已同步的全部历史；点击结果定位到原消息。</p>
+        <p className="px-4 pt-2 text-fs12 text-stone-400">支持检索全部本地消息、任务、会话和项目。</p>
         {searchError && <p role="alert" className="px-4 pt-2 text-fs12 break-words text-red-600">{searchError}</p>}
-        <div className="scroll-thin max-h-[55vh] overflow-y-auto p-2">
+        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:max-h-[55vh]">
           {items.length === 0 && (
             <p className="px-3 py-8 text-center text-fs13 text-stone-400">
               {searching ? '搜索中…' : '无匹配结果'}

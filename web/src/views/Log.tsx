@@ -239,7 +239,7 @@ export function Log() {
         <EmptyState
           icon={<ScrollText className="size-5" />}
           title={filtering ? '没有符合条件的记录' : '暂无记录'}
-          hint={filtering ? '换个条件，或清除筛选。' : noise ? undefined : '登录码、监听开关等记录已隐藏，可在上方打开。'}
+          hint={filtering ? '请调整条件或清除筛选。' : noise ? undefined : '已隐藏低频系统记录，可在上方开启显示。'}
         />
       )}
 

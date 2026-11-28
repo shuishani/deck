@@ -81,6 +81,7 @@ def test_ai_settings_reject_secrets_bad_endpoints_and_unknown_fields(data):
     store, _ = data
     for bad in ({'api_key': 'secret'}, {'base_url': 'http://example.com/v1'},
                 {'base_url': 'https://user:secret@example.com'}, {'enabled': 'yes'},
+                {'butler_auto_triage': 'yes'}, {'butler_auto_agent': 1}, {'butler_prompt': 'x' * 4001},
                 {'classification_enabled': True}, {'classification_since': '2026-01-01T00:00:00Z'},
                 {'monthly_token_budget': 2000000}, {'api_key_keychain': 'bad name'}, {'provider': 'unknown'}):
         with pytest.raises(ValueError):
@@ -148,3 +149,39 @@ def test_draft_carries_every_linked_project_background_as_data(data, model):
     actions.update_conversations(store, [1], {'unlink': ['p', 'q']})
     ai.draft(store, config, 1)
     assert context(model, 'background') == []
+
+
+def test_multimodal_images_loaded_for_draft_and_assistant(data, model):
+    from deck import assistant
+    store, config = data
+    raw = {'channel_id': 'c', 'files': [{'id': 'f1', 'filename': 'err.png', 'mime_type': 'image/png'}]}
+    store.add_messages(1, [Message('channel', 'img1', 'c', 'other', '测试用户',
+                                   '![err.png](channel-file:f1) 这个报错帮看下', datetime.now(timezone.utc), raw=raw)], {'me'})
+    msg_id = store.timeline(conversation=1, limit=1)[0]['id']
+    # 未缓存且无真实下载器时降级为纯文本，不阻塞起草。
+    ai.draft(store, config, msg_id)
+    assert isinstance(model['sent'][-1][1]['content'], str)
+    # 本地缓存有合法 PNG 时，作为 image_url 随消息传入。
+    store.media_dir.mkdir(exist_ok=True)
+    (store.media_dir / f'{msg_id}-0.png').write_bytes(b'\x89PNG\r\n\x1a\n' + b'\x00' * 16)
+    ai.draft(store, config, msg_id)
+    parts = model['sent'][-1][1]['content']
+    assert isinstance(parts, list) and any(
+        p.get('type') == 'image_url' and p['image_url']['url'].startswith('data:image/png;base64,') for p in parts)
+    # 管家 view_images 工具只对 AI 可读消息生效。
+    run = assistant._Run(store, config)
+    assert run.view_images(msg_id)['images'] == 1 and len(run._images) == 2
+    # 管家支持用户直接附带图片提问（文字留空时默认「请看附图」）。
+    assistant.discuss(store, config, '', 'req-img-1', None, images=['data:image/png;base64,iVBORw0KGgo='])
+    last_user = model['sent'][-1][-1]['content']
+    assert isinstance(last_user, list) and last_user[0]['text'] == '请看附图' and last_user[1]['type'] == 'image_url'
+    # 管家 read_attachment 支持读取文本和 docx 附件。
+    raw_file = {'channel_id': 'c', 'files': [{'id': 'f2', 'filename': 'error.log', 'mime_type': 'text/plain'}]}
+    store.add_messages(1, [Message('channel', 'txt1', 'c', 'other', '测试用户', '日志发你了',
+                                   datetime.now(timezone.utc), raw=raw_file)], {'me'})
+    f_id = store.timeline(conversation=1, limit=1)[0]['id']
+    (store.media_dir / f'{f_id}-0.log').write_text('ERROR: timeout 504', encoding='utf-8')
+    assert 'timeout 504' in run.read_attachment(f_id, 0)['text']
+    store.set_mode(1, 'listen')
+    with pytest.raises(LookupError):
+        run.view_images(msg_id)

@@ -75,15 +75,16 @@ function MessagesPane({
 
   const projectPool = conversations
   const projectName = (key: string) => overview?.find((p) => p.key === key)?.name ?? key
-  // 待处理列表只按平台筛；群列表三项都用。
-  const pool = filterConversations(projectPool, filter, projectName, ['source'])
-  const inProject = new Set(projectPool.map((g) => g.id))
+  // 会话与需回复共用同一套平台、名称与项目筛选。
+  const matchedNoSource = filterConversations(projectPool, filter, projectName, ['query', 'project', 'source'], 'source')
+  const matchedNoSourceIds = new Set(matchedNoSource.map((g) => g.id))
+  const pool = filterConversations(projectPool, filter, projectName)
   const ids = new Set(pool.map((g) => g.id))
   const items = (attention ?? []).filter((t) => ids.has(t.conversation_id))
   // 保持接口顺序（最近有新消息的在前）。
   const listed = mode === 'conversations' ? [] : items
 
-  const shown = filterConversations(projectPool, filter, projectName).sort((a, b) =>
+  const shown = [...pool].sort((a, b) =>
     (b.last_message?.sent_at ?? '').localeCompare(a.last_message?.sent_at ?? ''),
   )
 
@@ -128,34 +129,32 @@ function MessagesPane({
                 </button>
               ))}
             </div>
-            {mode === 'conversations' && (
-              <button
-                type="button"
-                onClick={() => setShowFilters((v) => !v)}
-                aria-expanded={showFilters || hasExtraFilter}
-                aria-label="筛选会话"
-                title="按名称或项目筛选"
-                className={clsx(
-                  'inline-flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors md:hidden',
-                  showFilters || hasExtraFilter
-                    ? 'bg-accent-50 text-accent-700 dark:bg-accent-500/15 dark:text-accent-400'
-                    : 'bg-stone-100 text-stone-500 dark:bg-stone-800/70 dark:text-stone-400',
-                )}
-              >
-                <SlidersHorizontal className="size-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters || hasExtraFilter}
+              aria-label="筛选会话"
+              title="按名称或项目筛选"
+              className={clsx(
+                'inline-flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors md:hidden',
+                showFilters || hasExtraFilter
+                  ? 'bg-accent-50 text-accent-700 dark:bg-accent-500/15 dark:text-accent-400'
+                  : 'bg-stone-100 text-stone-500 dark:bg-stone-800/70 dark:text-stone-400',
+              )}
+            >
+              <SlidersHorizontal className="size-4" />
+            </button>
           </div>
           <ConversationFilterBar
             conversations={projectPool}
             value={filter}
             onChange={setFilter}
             projects={(overview ?? []).map((p) => ({ key: p.key, name: p.name }))}
-            fields={mode === 'conversations' && (desktop || showFilters || hasExtraFilter) ? undefined : ['source']}
+            fields={desktop || showFilters || hasExtraFilter ? undefined : ['source']}
             counts={
               mode === 'conversations'
                 ? undefined
-                : (source) => (attention ?? []).filter((t) => inProject.has(t.conversation_id) && (source === 'all' || t.source === source)).length
+                : (source) => (attention ?? []).filter((t) => matchedNoSourceIds.has(t.conversation_id) && (source === 'all' || t.source === source)).length
             }
           />
         </div>

@@ -52,7 +52,7 @@ export function ConversationList({ initialSource }: { initialSource?: Source }) 
     <Section
       id="chats"
       title="会话列表"
-      description="平台上有新消息的会话自动加入，默认仅监听；不想接收的可勾选后统一设为停止监听。"
+      description="有新消息的会话自动加入（默认仅监听）；可勾选批量设为停止监听。"
     >
       <div className="px-3 py-2.5">
         <ConversationFilterBar
@@ -142,13 +142,15 @@ function ConversationRow({
   onOpen: () => void
 }) {
   const { scope, keywords } = conversation.rules
-  const error = watchTone(conversation.watch) === 'error' ? problemOf(conversation.watch.error ?? '', PLATFORMS[conversation.source].cli).short : null
-  const status = (
+  const tone = watchTone(conversation.watch)
+  const abnormal = tone === 'error' || tone === 'paused' || tone === 'off'
+  const error = tone === 'error' ? problemOf(conversation.watch.error ?? '', PLATFORMS[conversation.source].cli).short : null
+  const status = abnormal ? (
     <span className={clsx('inline-flex items-center gap-1.5', error && 'text-red-600 dark:text-red-400')} title={watchLabel(conversation.watch)}>
       <StatusDot watch={conversation.watch} />
       {watchShort(conversation.watch)}
     </span>
-  )
+  ) : null
   return (
     <div className={clsx('flex items-center transition-colors hover:bg-stone-50 dark:hover:bg-stone-800/40', checked && 'bg-accent-50/50 dark:bg-accent-500/5')}>
       <label className="flex min-h-11 cursor-pointer items-center self-stretch py-3 pr-3 pl-4">
@@ -166,11 +168,11 @@ function ConversationRow({
             <span className="flex items-center gap-1.5 text-fs12 text-stone-500">
               <span className="shrink-0">{chatLabel(conversation.chat)}</span>
               <span className="truncate">· {projects.length ? projects.join('、') : '未关联项目'}</span>
-              <span className="shrink-0 md:hidden">· {status}</span>
+              {status && <span className="shrink-0 md:hidden">· {status}</span>}
             </span>
           )}
         </span>
-        <span className="hidden w-28 shrink-0 text-fs12 text-stone-600 md:block dark:text-stone-300">{status}</span>
+        <span className="hidden w-24 shrink-0 text-fs12 text-stone-600 md:block dark:text-stone-300">{status}</span>
         <span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 md:w-52">
           <Pill tone={conversation.mode === 'draft' ? 'accent' : 'stone'} title="接收与 AI">{modeLabel(conversation.mode)}</Pill>
           {scope !== 'all' && (

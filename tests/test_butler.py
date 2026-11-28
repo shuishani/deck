@@ -193,3 +193,31 @@ def test_ai_reply_mode_auto_sends_new_messages_and_falls_back_on_error(store, co
     activity = assistant._Run(store, config).background_activity()['activity']
     assert [(e['action'], e['message_id']) for e in activity] == [
         ('reply', old), ('auto_reply', new), ('auto_clarify', ask_more), ('reply', fail_msg)]
+
+
+def test_butler_settings_control_triage_agent_and_prompt(store, config, model, monkeypatch):
+    store.set_setting('notify', {'wait': {'work': 0, 'off': 0}})
+    conversation = _direct(store, 'dm-cfg')
+    _ask(store, conversation, 'm1', 30, '导出接口报 500 了')
+    ai.configure(store, {'butler_auto_triage': False})
+    assert butler.run_once(store, config) == 0 and model['sent'] == []
+    systems = []
+    orig = ai._complete
+
+    def spy(values, messages, tools):
+        systems.append(messages[0]['content'])
+        return orig(values, messages, tools)
+
+    monkeypatch.setattr(ai, '_complete', spy)
+    ai.configure(store, {'butler_auto_triage': True, 'butler_auto_agent': False, 'butler_prompt': '回答尽量简短'})
+    model['replies'] = [json.dumps({'action': 'create', 'title': '导出接口报 500', 'description': '导出接口报 500',
+                                    'priority': 'high', 'needs_code': True, 'reason': '线上报错'})]
+    assert butler.run_once(store, config) == 1
+    assert model['started'] == [] and '已关闭自动派发 agent' in model['announced'][-1][1]
+    assert '回答尽量简短' in systems[-1]
+    # 管家对话同样带上偏好说明。
+    model['replies'] = ['好的']
+    monkeypatch.setattr(ai, '_complete', lambda _v, messages, _t: (
+        systems.append(messages[0]['content']) or {'choices': [{'message': {'content': '好的'}, 'finish_reason': 'stop'}], 'usage': {}}))
+    assistant._Run(store, config).answer('你好', [])
+    assert '回答尽量简短' in systems[-1]

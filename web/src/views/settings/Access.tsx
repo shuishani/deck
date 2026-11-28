@@ -199,17 +199,19 @@ function Addresses({ addresses, primary, plan, onSaved }: { addresses: AccessAdd
               {isHere(primary) && <Tag tone="accent">当前使用</Tag>}
               {primary.pinned && <Tag tone="stone">固定入口</Tag>}
             </p>
-            <p className="mt-0.5 flex items-center gap-1.5 text-fs12 text-stone-500 dark:text-stone-400">
-              <span
-                className={clsx(
-                  'size-2 shrink-0 rounded-full',
-                  !primary.usable ? 'bg-red-500' : primary.kind === 'lan' && primary.remote !== 'active' ? 'bg-amber-500' : 'bg-emerald-500',
-                )}
-              />
-              {primary.label}
-              <span className="text-stone-300 dark:text-stone-600">·</span>
-              {primary.status}
-            </p>
+            <div className="mt-1 flex flex-col gap-0.5 text-fs12 text-stone-500 sm:flex-row sm:flex-wrap sm:items-center sm:gap-1.5 dark:text-stone-400">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className={clsx(
+                    'size-2 shrink-0 rounded-full',
+                    !primary.usable ? 'bg-red-500' : primary.kind === 'lan' && primary.remote !== 'active' ? 'bg-amber-500' : 'bg-emerald-500',
+                  )}
+                />
+                {primary.label}
+              </span>
+              <span className="hidden text-stone-300 sm:inline dark:text-stone-600">·</span>
+              <span>{primary.status}</span>
+            </div>
           </div>
           <CopyIcon text={primary.url} label="复制地址" />
         </div>

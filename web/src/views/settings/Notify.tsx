@@ -50,8 +50,8 @@ function NotifyForm({ settings, onSaved }: { settings: NotifySettings; onSaved: 
   return (
     <>
       <fieldset disabled={busy} className="min-w-0 space-y-8" aria-label="提醒设置">
-        <Section title="提醒" description="需回复的消息未读未回，按以下等待时间推送。">
-          <SettingRow label="推送等待" hint="按各会话的需回复范围计算；在平台上读过、回复过或标为已处理的不推送。超过等待时间仍未处理的标为超时，「不推送」和「立即推送」不标超时。">
+        <Section title="提醒" description="需回复消息未读未回时，按以下等待时间推送。">
+          <SettingRow label="推送等待" hint="超时未处理即推送；已读、已回或已处理的不推送。">
               <div className="grid grid-cols-2 gap-2 sm:w-80">
                 {(['work', 'off'] as const).map((when) => {
                   const value = draft.wait[when]
@@ -72,7 +72,7 @@ function NotifyForm({ settings, onSaved }: { settings: NotifySettings; onSaved: 
                 })}
               </div>
           </SettingRow>
-          <SettingRow label="工作时间" hint="按运行 deck 的电脑所在时区区分上班和下班。">
+          <SettingRow label="工作时间" hint="按本机时区区分上班与下班时段。">
             <div className="flex flex-col gap-2 sm:items-end">
               <div className="flex gap-1" role="group" aria-label="工作日">
                 {DAYS.map((name, i) => {
@@ -101,7 +101,7 @@ function NotifyForm({ settings, onSaved }: { settings: NotifySettings; onSaved: 
               </div>
             </div>
           </SettingRow>
-          <SettingRow label="免打扰" hint="这段时间不推送提醒，结束后仍未处理的照常推送；不影响需回复。可跨午夜。">
+          <SettingRow label="免打扰" hint="时段内暂停推送，结束后仍未处理的照常推送（支持跨午夜）。">
             <div className="flex flex-wrap items-center gap-2 text-fs13 text-stone-500 sm:justify-end">
               {quiet && (
                 <>
@@ -118,8 +118,8 @@ function NotifyForm({ settings, onSaved }: { settings: NotifySettings; onSaved: 
             </div>
           </SettingRow>
         </Section>
-        <Section title="推送" description="需回复超时、管家建了任务、agent 跑完都会推送到已配置的目标。">
-          <SettingRow label="自动推送" hint="关闭后不再推送需回复提醒和管家、agent 的通知；发送测试不受影响。" className="!flex-row items-center">
+        <Section title="推送" description="需回复超时、管家变更及 agent 运行结果均推送至以下目标。">
+          <SettingRow label="自动推送" hint="关闭后暂停自动推送；测试发送不受影响。" className="!flex-row items-center">
             <Switch checked={draft.enabled} onChange={(enabled) => set({ enabled })} label={<span className="sr-only">自动推送</span>} />
           </SettingRow>
           <PushTargets settings={settings} onSaved={onSaved} />
@@ -179,7 +179,7 @@ function PushTargets({ settings, onSaved }: { settings: NotifySettings; onSaved:
       <SettingRow
         label="通用 Webhook"
         badge={<Pill dot tone={settings.hook ? 'green' : 'stone'}>{settings.hook ? '已配置' : '未配置'}</Pill>}
-        hint="同一份通知按 JSON（kind、title、text）POST 到这个地址，Bot 或其他服务都能接收。地址保存在本机钥匙串中。"
+        hint="以 JSON（kind、title、text）POST 至此地址，保存在本机钥匙串。"
       >
         {local && (
           <Button size="sm" variant="ghost" onClick={() => toggle('hook')} aria-expanded={editing === 'hook'}>
@@ -203,7 +203,7 @@ function PushTargets({ settings, onSaved }: { settings: NotifySettings; onSaved:
         />
       )}
       {(settings.webhook || settings.hook) && (
-        <SettingRow label="发送测试" hint="向所有已配置的目标实际发一条测试消息，不受自动推送开关影响。" className="!flex-row items-center">
+        <SettingRow label="发送测试" hint="向所有已配置目标发送测试通知。" className="!flex-row items-center">
           <Button size="sm" onClick={() => void test()} disabled={testing}>
             <Send className="size-3.5" />
             {testing ? '发送中…' : '发送测试'}

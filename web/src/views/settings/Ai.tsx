@@ -64,7 +64,7 @@ function AiForm({ settings, onSaved }: { settings: AiSettings; onSaved: (data: {
 
   return (
     <>
-      <fieldset disabled={busy} className="min-w-0" aria-label="AI 设置">
+      <fieldset disabled={busy} className="min-w-0 space-y-8" aria-label="AI 设置">
         <Section
           title="AI 模型"
           description="管家和起草共用模型；仅「AI 回复」档会话支持超时自动代答或追问。"
@@ -117,6 +117,48 @@ function AiForm({ settings, onSaved }: { settings: AiSettings; onSaved: (data: {
             </label>
           </SettingRow>
         </Section>
+        <Section
+          title="管家"
+          description="控制后台自动研判、派发 agent 与管家偏好；修改后即时生效。"
+        >
+          <SettingRow
+            label="后台自动研判"
+            hint="AI 可读会话超过提醒等待时间后，自动判断代答、追问或建任务。"
+            className="!flex-row items-center"
+          >
+            <Switch
+              checked={draft.butler_auto_triage}
+              onChange={(butler_auto_triage) => set({ butler_auto_triage })}
+              label={<span className="sr-only">后台自动研判</span>}
+            />
+          </SettingRow>
+          <SettingRow
+            label="自动派发 agent"
+            hint="管家新建或跟进需改代码的任务时，自动交给 agent 在独立分支处理。"
+            className="!flex-row items-center"
+          >
+            <Switch
+              checked={draft.butler_auto_agent}
+              onChange={(butler_auto_agent) => set({ butler_auto_agent })}
+              label={<span className="sr-only">自动派发 agent</span>}
+            />
+          </SettingRow>
+          <SettingRow
+            label="管家偏好说明"
+            hint="补充回复风格、建任务标准或常用约定；对话与后台研判共用，不可放宽确认与安全规则。"
+            stacked
+          >
+            <textarea
+              value={draft.butler_prompt}
+              onChange={(e) => set({ butler_prompt: e.target.value })}
+              rows={3}
+              maxLength={4000}
+              aria-label="管家偏好说明"
+              placeholder="例如：回复尽量简短直接；线上报错优先建为高优先级任务"
+              className={clsx(inputClass, 'resize-y leading-[1.6]')}
+            />
+          </SettingRow>
+        </Section>
       </fieldset>
       <Usage settings={settings} />
       {changed && (
@@ -135,7 +177,7 @@ function Usage({ settings }: { settings: AiSettings }) {
   const unmarked = config?.sources.some((source) => !config.marks_ai.includes(source))
   const prefix = unmarked ? `；不支持标注的平台添加${config?.ai_prefix ? `「${config.ai_prefix}」` : '文字前缀'}，可通过 deck config set 修改` : ''
   return (
-    <Section title="使用情况" description="用量按 deck 本地记录统计，不限制调用；每月 1 日重新统计。">
+    <Section title="使用情况" description="按本地记录统计，不设上限，每月 1 日重置。">
       <SettingRow label="本月用量" className="!flex-row items-center">
         <span className="text-right text-fs13 text-stone-600 tabular-nums dark:text-stone-300">
           {number.format(settings.usage.total_tokens)} token · {number.format(settings.usage.requests)} 次
@@ -143,9 +185,10 @@ function Usage({ settings }: { settings: AiSettings }) {
       </SettingRow>
       <SettingRow
         label={`AI 可读 ${analyzed} 个会话${drafting ? `，其中 AI 回复 ${drafting} 个` : ''}`}
-        hint={ready ? '「AI 可读」和「AI 回复」档的会话可供管家读取；「AI 回复」档在超时未回时可直接代答或追问。' : '全局 AI 未启用，会话的 AI 档位暂不生效。'}
+        hint={ready ? '「AI 可读」与「AI 回复」供管家读取；「AI 回复」支持超时自动代答。' : '全局 AI 未启用，会话的 AI 档位暂不生效。'}
+        className="!flex-row items-start"
       >
-        <a href={href({ name: 'settings', tab: 'connections' })} className="inline-flex min-h-11 items-center text-fs13 text-accent-600 hover:underline sm:min-h-8">
+        <a href={href({ name: 'settings', tab: 'connections' })} className="inline-flex min-h-8 shrink-0 items-center text-fs13 text-accent-600 hover:underline">
           调整会话
         </a>
       </SettingRow>

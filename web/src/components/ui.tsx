@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Check, ChevronDown, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, X } from 'lucide-react'
 import { Fragment, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -28,53 +28,77 @@ export function Button({
   )
 }
 
+type LayerEntry = { id: number; close: () => void; popped: boolean }
 let nextLayerId = 0
-let pendingBack: number | null = null
-const layerStack: number[] = []
+let ignoringPops = 0
+const layerStack: LayerEntry[] = []
 
-/** 浮层打开时压入一层历史状态，手机左滑返回或系统返回键只关闭最顶层浮层，不退出页面。 */
+function onLayerPop() {
+  if (ignoringPops > 0) {
+    ignoringPops--
+    return
+  }
+  const top = layerStack.pop()
+  if (!top) return
+  top.popped = true
+  top.close()
+}
+
+function onLayerKey(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || layerStack.length === 0) return
+  const top = layerStack[layerStack.length - 1]
+  top.close()
+}
+
+function onLayerHashChange() {
+  if (layerStack.length === 0) return
+  // 真正切换路由时统一收起所有叠加浮层，不回退历史，避免底层弹窗残留盖在新页面上。
+  const toClose = layerStack.splice(0, layerStack.length)
+  for (let i = toClose.length - 1; i >= 0; i--) {
+    toClose[i].popped = true
+    toClose[i].close()
+  }
+}
+
+let popBound = false
+function ensurePopListener() {
+  if (popBound) return
+  popBound = true
+  window.addEventListener('popstate', onLayerPop)
+  window.addEventListener('keydown', onLayerKey)
+  window.addEventListener('hashchange', onLayerHashChange)
+}
+
+/** 浮层统一管理：每层独立压入一条历史状态（不在 popstate 里补推，兼容微信 WKWebView）、按打开顺序分配 zIndex、切换路由统一收起。 */
 export function useBackToClose(open: boolean, onClose: () => void) {
   const closeRef = useRef(onClose)
+  const [zIndex, setZIndex] = useState(40)
   useEffect(() => {
     closeRef.current = onClose
   })
 
   useEffect(() => {
     if (!open) return
+    ensurePopListener()
     const id = ++nextLayerId
-    layerStack.push(id)
+    const entry: LayerEntry = { id, close: () => closeRef.current(), popped: false }
+    layerStack.push(entry)
+    setZIndex(40 + (layerStack.length - 1) * 2)
     const base = window.history.state && typeof window.history.state === 'object' ? window.history.state : {}
-    // 若上一层浮层刚在同一次提交里卸载（如 Suspense 占位替换为正式抽屉），直接复用其历史项，避免异步 history.back 误关新层。
-    if (pendingBack !== null && window.history.state?.__deckLayer === pendingBack) {
-      pendingBack = null
-      window.history.replaceState({ ...base, __deckLayer: id }, '', window.location.href)
-    } else {
-      window.history.pushState({ ...base, __deckLayer: id }, '', window.location.href)
-    }
-    let closedByPop = false
-
-    const onPop = () => {
-      if (layerStack.at(-1) !== id) return
-      if (window.history.state?.__deckLayer === id) return
-      closedByPop = true
-      closeRef.current()
-    }
-    window.addEventListener('popstate', onPop)
+    window.history.pushState({ ...base, __deckLayer: id }, '', window.location.href)
     return () => {
-      window.removeEventListener('popstate', onPop)
-      const idx = layerStack.lastIndexOf(id)
+      const idx = layerStack.indexOf(entry)
       if (idx !== -1) layerStack.splice(idx, 1)
-      if (!closedByPop && window.history.state?.__deckLayer === id) {
-        pendingBack = id
-        queueMicrotask(() => {
-          if (pendingBack === id && window.history.state?.__deckLayer === id) {
-            pendingBack = null
-            window.history.back()
-          }
-        })
+      if (entry.popped) return
+      // 仅当栈顶仍是本层对应的历史项时回退一步，并用 ignoringPops 防止误关下一层。
+      if (window.history.state?.__deckLayer === id) {
+        ignoringPops++
+        window.history.back()
       }
     }
   }, [open])
+
+  return zIndex
 }
 
 export function Dialog({
@@ -84,6 +108,8 @@ export function Dialog({
   children,
   footer,
   width = 'max-w-lg',
+  fullScreenMobile = false,
+  trackHistory = true,
 }: {
   open: boolean
   title: ReactNode
@@ -91,41 +117,43 @@ export function Dialog({
   children: ReactNode
   footer?: ReactNode
   width?: string
+  fullScreenMobile?: boolean
+  trackHistory?: boolean
 }) {
   const titleId = useId()
-  useBackToClose(open, onClose)
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  const zIndex = useBackToClose(open && trackHistory, onClose)
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center p-0 sm:items-center sm:p-4">
-      <div className="absolute inset-0 bg-stone-900/30 backdrop-blur-[2px] dark:bg-black/50" onClick={onClose} />
+    <div style={{ zIndex }} className="fixed inset-0 flex items-end justify-center p-0 sm:items-center sm:p-4">
+      <div className={clsx('absolute inset-0 bg-stone-900/30 backdrop-blur-[2px] dark:bg-black/50', fullScreenMobile && 'max-sm:hidden')} onClick={onClose} />
       <div
         role="dialog"
         aria-modal
         aria-labelledby={titleId}
         className={clsx(
-          'relative flex max-h-[90vh] w-full flex-col rounded-t-2xl border border-stone-200 bg-white shadow-xl sm:rounded-2xl dark:border-stone-800 dark:bg-stone-900',
+          'relative flex w-full flex-col border border-stone-200 bg-white shadow-xl sm:max-h-[90vh] sm:rounded-2xl dark:border-stone-800 dark:bg-stone-900',
+          fullScreenMobile ? 'max-sm:h-dvh max-sm:max-h-dvh max-sm:rounded-none max-sm:border-0' : 'max-h-[90vh] rounded-t-2xl',
           width,
         )}
       >
-        <div className="flex items-center justify-between border-b border-stone-100 px-5 py-3.5 dark:border-stone-800">
-          <h2 id={titleId} className="text-fs15 font-semibold">{title}</h2>
+        <div className={clsx('flex items-center gap-2 border-b border-stone-100 py-3.5 dark:border-stone-800', fullScreenMobile ? 'px-3 sm:px-5' : 'px-5')}>
+          {fullScreenMobile && (
+            <button onClick={onClose} className="-ml-1 rounded-md p-1 text-stone-500 sm:hidden" aria-label="关闭">
+              <ChevronLeft className="size-5" />
+            </button>
+          )}
+          <h2 id={titleId} className="min-w-0 flex-1 truncate text-fs15 font-semibold">{title}</h2>
           <button
             onClick={onClose}
-            className="rounded-md p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-600 dark:hover:bg-stone-800"
+            className={clsx('rounded-md p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-600 dark:hover:bg-stone-800', fullScreenMobile && 'max-sm:hidden')}
             aria-label="关闭"
           >
             <X className="size-4" />
           </button>
         </div>
-        <div className={clsx('scroll-thin overflow-y-auto px-5 py-4', !footer && 'max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]')}>{children}</div>
+        <div className={clsx('scroll-thin flex-1 overflow-y-auto px-4 py-4 sm:px-5', !footer && 'max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]')}>{children}</div>
         {footer && (
-          <div className="flex justify-end gap-2 border-t border-stone-100 px-5 py-3 max-sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-stone-800">{footer}</div>
+          <div className="flex justify-end gap-2 border-t border-stone-100 px-4 py-3 sm:px-5 max-sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-stone-800">{footer}</div>
         )}
       </div>
     </div>
@@ -149,6 +177,10 @@ export const TOUCH = window.matchMedia('(pointer: coarse)').matches
 export function sendsOnEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
   return event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !TOUCH
 }
+
+/** 虚线新建卡片，项目列表与任务看板共用。 */
+export const addCardClass =
+  'flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 bg-transparent text-fs13 font-medium text-stone-500 transition-colors hover:border-accent-500/60 hover:bg-white/80 hover:text-accent-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-stone-700 dark:text-stone-400 dark:hover:border-accent-500/50 dark:hover:bg-stone-900/60 dark:hover:text-accent-400'
 
 /** 聊天气泡、滚动容器与底部输入区，消息页和管家共用一套；亮色底与微信内置浏览器底栏 #ededed 保持一致。 */
 export const chatBgClass = 'bg-[#ededed] dark:bg-stone-950'
@@ -221,18 +253,28 @@ export function Chips<T extends string>({
   value,
   options,
   onChange,
+  label,
+  nowrap,
   className,
 }: {
   value: T
   options: { id: T; label: ReactNode; count?: number }[]
   onChange: (value: T) => void
+  label?: string
+  nowrap?: boolean
   className?: string
 }) {
   return (
-    <div className={clsx('no-scrollbar flex flex-wrap gap-1.5', className)}>
+    <div
+      role={label ? 'group' : undefined}
+      aria-label={label}
+      className={clsx('no-scrollbar flex gap-1.5', nowrap ? 'flex-nowrap overflow-x-auto' : 'flex-wrap', className)}
+    >
       {options.map((option) => (
         <button
-          key={option.id}
+          key={option.id || '__all__'}
+          type="button"
+          aria-pressed={value === option.id}
           onClick={() => onChange(option.id)}
           className={clsx(
             'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-3 text-fs12 font-medium transition-colors max-md:h-9 max-md:px-3.5 max-md:text-fs13',
@@ -336,15 +378,17 @@ export function Select<T extends string>({
   if (anchor) {
     const below = window.innerHeight - anchor.bottom
     const up = below < 260 && anchor.top > below
+    const minWidth = Math.max(anchor.width, 176)
+    const alignRight = !field && anchor.right - minWidth >= 8 && anchor.left + minWidth > window.innerWidth - 8
+    const left = alignRight
+      ? Math.max(8, anchor.right - minWidth)
+      : Math.max(8, Math.min(anchor.left, window.innerWidth - minWidth - 8))
     style = {
       position: 'fixed',
-      minWidth: Math.max(anchor.width, 176),
+      minWidth,
       maxWidth: window.innerWidth - 16,
       maxHeight: Math.min(320, (up ? anchor.top : below) - 12),
-      // 表单里左对齐输入框；筛选按钮多在一行末尾，右对齐不压到旁边的区域。
-      ...(field && anchor.left + Math.max(anchor.width, 176) <= window.innerWidth - 8
-        ? { left: Math.max(8, anchor.left) }
-        : { right: Math.max(8, window.innerWidth - anchor.right) }),
+      left,
       ...(up ? { bottom: window.innerHeight - anchor.top + 4 } : { top: anchor.bottom + 4 }),
     }
   }

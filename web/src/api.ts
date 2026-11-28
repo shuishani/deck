@@ -332,6 +332,9 @@ export interface AiSettings {
   /** macOS 钥匙串条目名；密钥本身不经过浏览器 */
   api_key_keychain: string
   max_output_tokens: number
+  butler_auto_triage: boolean
+  butler_auto_agent: boolean
+  butler_prompt: string
   configured: boolean
   /** 本机地址自动批准；其他地址须在电脑上用 CLI 批准 */
   endpoint_approved: boolean
@@ -341,8 +344,37 @@ export interface AiSettings {
 
 export type AiSettingsInput = Pick<
   AiSettings,
-  'enabled' | 'base_url' | 'model' | 'api_key_keychain' | 'max_output_tokens'
+  'enabled' | 'base_url' | 'model' | 'api_key_keychain' | 'max_output_tokens' | 'butler_auto_triage' | 'butler_auto_agent' | 'butler_prompt'
 >
+
+export interface AgentProgress {
+  run_id: number | null
+  status: AgentRun['status'] | null
+  steps: { kind: 'tool' | 'note' | 'done'; text: string }[]
+  stderr: string
+}
+
+export interface AgentOverviewItem {
+  task_id: number
+  title: string
+  project: string | null
+  task_status: Task['status']
+  run_id: number
+  status: AgentRun['status']
+  branch: string | null
+  commits: number | null
+  started_at: string
+  finished_at: string | null
+  error: string | null
+  worktree: string
+  worktree_exists: boolean
+}
+
+export interface AgentOverview {
+  running: number
+  worktrees: number
+  items: AgentOverviewItem[]
+}
 
 export interface AiReference {
   kind: 'message' | 'task'
@@ -400,6 +432,7 @@ interface AssistantInput {
   /** 界面上最后一轮的 id；首次为 null */
   after: number | null
   restart?: boolean
+  images?: string[]
 }
 
 /** 针对一条消息的待审核草稿，只填进输入框，不发送。 */
@@ -610,6 +643,8 @@ export const api = {
     request<{ task: Task; agent_runs: AgentRun[] }>('POST', `/tasks/${id}/agent`, feedback ? { feedback } : undefined),
   stopAgent: (id: number) => request<{ task: Task; agent_runs: AgentRun[] }>('POST', `/tasks/${id}/agent/stop`),
   agentDiff: (id: number) => request<AgentDiff>('GET', `/tasks/${id}/agent/diff`),
+  agentProgress: (id: number) => request<AgentProgress>('GET', `/tasks/${id}/agent/progress`),
+  agentOverview: () => request<AgentOverview>('GET', '/agents/overview'),
   mergeAgentBranch: (id: number) => request<{ merged: boolean; branch: string; target: string }>('POST', `/tasks/${id}/agent/merge`),
   cleanupAgentWorktree: (id: number) => request<{ removed: boolean }>('POST', `/tasks/${id}/agent/cleanup`),
   linkTaskMessages: (id: number, messages: number[]) =>

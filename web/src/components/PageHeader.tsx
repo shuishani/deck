@@ -1,36 +1,64 @@
 import clsx from 'clsx'
 import { ChevronLeft, RefreshCw, Search, Sparkles } from 'lucide-react'
-import type { ReactNode } from 'react'
-import { api } from '../api'
-import { useActions, useData, useSubmit } from '../state'
+import { useSyncExternalStore, type ReactNode } from 'react'
+import { api, errorText } from '../api'
+import { useActions, useData } from '../state'
 import { useToast } from './Toast'
 import { Button } from './ui'
+
+let syncingGlobal = false
+const syncListeners = new Set<() => void>()
+function setSyncing(next: boolean) {
+  syncingGlobal = next
+  for (const listener of syncListeners) listener()
+}
+function useSyncing() {
+  return useSyncExternalStore(
+    (onChange) => {
+      syncListeners.add(onChange)
+      return () => syncListeners.delete(onChange)
+    },
+    () => syncingGlobal,
+  )
+}
 
 export function SyncButton({ project, compact, icon }: { project?: string; compact?: boolean; icon?: boolean }) {
   const { bump } = useActions()
   const toast = useToast()
-  const { busy: syncing, run } = useSubmit((message) => toast(message, 'error'))
+  const syncing = useSyncing()
 
-  function sync() {
-    return run(async () => {
+  async function sync() {
+    if (syncingGlobal) return
+    setSyncing(true)
+    try {
       const { results } = await api.sync(project)
       const failed = results.filter((r) => r.error)
       const added = results.reduce((sum, r) => sum + r.added, 0)
-      if (failed.length) toast(failed.map((r) => `${r.name}：${r.error}`).join('\n'), 'error')
-      else toast(added ? `同步完成，新增 ${added} 条消息` : '同步完成，暂无新消息', added ? 'success' : 'info')
+      if (failed.length > 2) {
+        const names = failed.slice(0, 2).map((r) => r.name).join('、')
+        toast(`同步失败 ${failed.length} 个会话（${names}等），详情请查看日志`, 'error')
+      } else if (failed.length) {
+        toast(failed.map((r) => `${r.name}：${r.error}`).join('\n'), 'error')
+      } else {
+        toast(added ? `同步完成，新增 ${added} 条消息` : '同步完成，暂无新消息', added ? 'success' : 'info')
+      }
       bump()
-    })
+    } catch (err) {
+      toast(errorText(err), 'error')
+    } finally {
+      setSyncing(false)
+    }
   }
 
   if (icon) {
     return (
-      <button onClick={sync} disabled={syncing} title="同步：获取各会话最新消息" aria-label="同步" className={iconButton}>
+      <button onClick={() => void sync()} disabled={syncing} title="同步：获取各会话最新消息" aria-label="同步" className={iconButton}>
         <RefreshCw className={clsx('size-4', syncing && 'animate-spin')} />
       </button>
     )
   }
   return (
-    <Button onClick={sync} disabled={syncing} title="获取各会话最新消息" className={clsx(compact && '!px-2')}>
+    <Button onClick={() => void sync()} disabled={syncing} title="获取各会话最新消息" className={clsx(compact && '!px-2')}>
       <RefreshCw className={clsx('size-3.5', syncing && 'animate-spin')} />
       <span className={clsx(compact && 'max-md:hidden')}>{syncing ? '同步中' : '同步'}</span>
     </Button>
@@ -78,7 +106,6 @@ export function PageHeader({
           <button onClick={openSearch} className={clsx(iconButton, 'md:hidden')} aria-label="搜索">
             <Search className="size-4" />
           </button>
-          {actions}
           {aiReady && (
             <>
               <Button onClick={() => openAskAi()} title="管家" className="max-md:hidden">
@@ -90,12 +117,17 @@ export function PageHeader({
               </button>
             </>
           )}
-          <span className="max-md:hidden">
-            <SyncButton project={syncProject} compact />
-          </span>
-          <span className="md:hidden">
-            <SyncButton project={syncProject} icon />
-          </span>
+          {actions}
+          {syncProject && (
+            <>
+              <span className="max-md:hidden">
+                <SyncButton project={syncProject} compact />
+              </span>
+              <span className="md:hidden">
+                <SyncButton project={syncProject} icon />
+              </span>
+            </>
+          )}
         </div>
       </div>
       {children}

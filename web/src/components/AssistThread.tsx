@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Loader2, Send } from 'lucide-react'
+import { ImagePlus, Loader2, Send, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, api, newRequestId, type AssistantTurn, type AssistantView, errorText } from '../api'
 import { RECONNECTED_EVENT } from '../connection'
@@ -33,6 +33,8 @@ export function AssistThread({ onNavigate, draft, empty }: {
   const view = loaded.data
   const input = useRef<HTMLTextAreaElement>(null)
   const [text, setText] = useState('')
+  const [images, setImages] = useState<{ name: string; url: string }[]>([])
+  const fileInput = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [offerRound, setOfferRound] = useState(false)
@@ -100,7 +102,7 @@ export function AssistThread({ onNavigate, draft, empty }: {
   const needRound = !!last && last.status !== 'done'
   const askingRound = needRound || offerRound
   const locked = pending !== null || needsRefresh
-  const canSend = !locked && !!text.trim() && (!askingRound || restart)
+  const canSend = !locked && (!!text.trim() || images.length > 0) && (!askingRound || restart)
   // 问答和后台记录按时间排在同一个对话里；后台记录不算一轮，不影响确认最新一轮的操作。
   const timeline = [
     ...view.turns.map((turn) => ({ at: turn.created_at, turn })),
@@ -149,20 +151,50 @@ export function AssistThread({ onNavigate, draft, empty }: {
     }
   }
 
+  function addImages(files: FileList | File[]) {
+    const picked = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type))
+    if (!picked.length) return
+    const remain = Math.max(0, 4 - images.length)
+    for (const file of picked.slice(0, remain)) {
+      if (file.size > 4 * 1024 * 1024) {
+        setError(`图片「${file.name}」超过 4MB，未添加`)
+        continue
+      }
+      const reader = new FileReader()
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setImages((cur) => (cur.length < 4 ? [...cur, { name: file.name || '图片', url: reader.result as string }] : cur))
+        }
+      }
+      reader.readAsDataURL(file)
+    }
+  }
+
   function submit(options?: { question?: string }) {
-    const question = (options?.question ?? text).trim()
+    const attached = options?.question ? [] : images
+    const question = (options?.question ?? text).trim() || (attached.length ? '请看附图' : '')
     if (locked || !question || (askingRound && !restart)) return
     setText('')
-    setAsking(question)
+    if (attached.length) setImages([])
+    setAsking(attached.length ? `${question}（附 ${attached.length} 张图）` : question)
     return run(
       'ask',
-      () => api.discussAssistant({ question, request_id: newRequestId(), after: last?.id ?? null, ...(restart ? { restart: true } : {}) }),
+      () => api.discussAssistant({
+        question,
+        request_id: newRequestId(),
+        after: last?.id ?? null,
+        ...(restart ? { restart: true } : {}),
+        ...(attached.length ? { images: attached.map((i) => i.url) } : {}),
+      }),
       () => {
         setRestart(false)
         setOfferRound(false)
       },
-      // 没发出去：问题放回输入框，不丢。
-      () => setText((current) => current || question),
+      // 没发出去：问题和图片放回输入框，不丢。
+      () => {
+        setText((current) => current || (options?.question ?? text))
+        if (attached.length) setImages((current) => (current.length ? current : attached))
+      },
     )
   }
 
@@ -254,10 +286,31 @@ export function AssistThread({ onNavigate, draft, empty }: {
           </div>
         )}
         <div className={composerBoxClass}>
+          {images.length > 0 && (
+            <div className="flex flex-wrap gap-2 px-3 pt-2.5">
+              {images.map((img, i) => (
+                <span key={`${img.name}-${i}`} className="relative inline-block">
+                  <img src={img.url} alt={img.name} className="size-14 rounded-lg border border-stone-200 object-cover dark:border-stone-700" />
+                  <button
+                    type="button"
+                    onClick={() => setImages((cur) => cur.filter((_, idx) => idx !== i))}
+                    aria-label={`移除图片 ${img.name}`}
+                    className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-stone-800 text-white shadow hover:bg-stone-950"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <textarea
             ref={input}
             value={text}
             onChange={(event) => setText(event.target.value)}
+            onPaste={(event) => {
+              const files = [...(event.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
+              if (files.length) addImages(files)
+            }}
             onKeyDown={(event) => {
               if (sendsOnEnter(event)) {
                 event.preventDefault()
@@ -272,7 +325,29 @@ export function AssistThread({ onNavigate, draft, empty }: {
             className={composerInputClass}
           />
           <div className={composerActionsClass}>
-            <span />
+            <div className="flex items-center gap-1">
+              <input
+                ref={fileInput}
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) addImages(e.target.files)
+                  e.target.value = ''
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInput.current?.click()}
+                disabled={pending !== null || images.length >= 4}
+                aria-label="上传图片"
+                title="上传图片（最多 4 张，也可直接粘贴截图）"
+                className="inline-flex h-7 items-center rounded-md px-2 text-stone-500 hover:bg-stone-100 disabled:opacity-40 max-md:h-9 max-md:px-2.5 max-md:[&_svg]:size-[18px] dark:hover:bg-stone-800"
+              >
+                <ImagePlus className="size-4" />
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => void submit()}

@@ -1,17 +1,18 @@
 import clsx from 'clsx'
-import { Link2, Plus, Settings2 } from 'lucide-react'
+import { Link2, Settings2 } from 'lucide-react'
 import { useState } from 'react'
 import type { OverviewConversation, Project } from '../api'
+import { ConversationFilterBar, NO_FILTER, filterConversations, type ConversationFilter } from '../components/ConversationFilter'
 import { ConversationSettingsDialog } from '../components/ConversationSettingsDialog'
 import { ProjectLinkDialog } from '../components/ProjectLinkDialog'
 import { ProjectPage } from '../components/ProjectPage'
-import { SourceBadge, StatusDot, UnreadBadge, watchLabel } from '../components/SourceBadge'
+import { SourceBadge, StatusDot, UnreadBadge, watchLabel, watchTone } from '../components/SourceBadge'
 import { TaskBoard } from '../components/TaskBoard'
-import { Button } from '../components/ui'
+import { Button, addCardClass } from '../components/ui'
 import { Pager, usePaged } from '../components/Pager'
 import { chatLabel, modeLabel } from '../conversationModes'
 import { href } from '../router'
-import { useActions, useData, useProjectConversations } from '../state'
+import { useData, useProjectConversations } from '../state'
 import { ProjectForm } from './ProjectSettings'
 
 type Tab = 'tasks' | 'conversations' | 'settings'
@@ -24,8 +25,9 @@ export function ProjectHome({ projectKey, initialTab = 'tasks' }: { projectKey: 
 function ProjectOverview({ project, initialTab }: { project: Project; initialTab: Tab }) {
   const { tasks } = useData()
   const conversations = useProjectConversations(project.key)
-  const { shown, pager } = usePaged(conversations)
-  const { openTask } = useActions()
+  const [filter, setFilter] = useState<ConversationFilter>(NO_FILTER)
+  const filtered = filterConversations(conversations, filter, () => project.name, ['query', 'source'])
+  const { shown, pager } = usePaged(filtered)
   const [tab, setTab] = useState<Tab>(initialTab)
   const [linking, setLinking] = useState(false)
   const [editing, setEditing] = useState<OverviewConversation | null>(null)
@@ -40,48 +42,57 @@ function ProjectOverview({ project, initialTab }: { project: Project; initialTab
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label="项目内容" className="grid grid-cols-3 gap-1 rounded-lg bg-stone-100 p-1 max-md:w-full dark:bg-stone-800/60">
-          {tabs.map((item) => (
-            <button
-              key={item.id}
-              role="tab"
-              aria-selected={tab === item.id}
-              onClick={() => setTab(item.id)}
-              className={clsx(
-                'inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-fs13 font-medium transition-colors',
-                tab === item.id ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-900 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200',
-              )}
-            >
-              {item.label}
-              {item.count !== undefined && (
-                <span className={clsx('text-fs12 tabular-nums', item.alert ? 'font-semibold text-red-600 dark:text-red-400' : 'text-stone-400')}>
-                  {item.count}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-        {tab === 'tasks' && (
-          <Button size="sm" variant="primary" onClick={() => openTask({ project: project.key })}>
-            <Plus className="size-3.5" />
-            新建任务
-          </Button>
-        )}
-        {tab === 'conversations' && (
-          <Button size="sm" onClick={() => setLinking(true)}>
-            <Link2 className="size-3.5" />
-            关联会话
-          </Button>
-        )}
+      <div role="tablist" aria-label="项目内容" className="grid grid-cols-3 gap-1 rounded-lg bg-stone-100 p-1 sm:inline-grid dark:bg-stone-800/60">
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            role="tab"
+            aria-selected={tab === item.id}
+            onClick={() => setTab(item.id)}
+            className={clsx(
+              'inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-fs13 font-medium transition-colors',
+              tab === item.id ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-900 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200',
+            )}
+          >
+            {item.label}
+            {item.count !== undefined && (
+              <span className={clsx('text-fs12 tabular-nums', item.alert ? 'font-semibold text-red-600 dark:text-red-400' : 'text-stone-400')}>
+                {item.count}
+              </span>
+            )}
+          </button>
+        ))}
       </div>
 
       {tab === 'tasks' && <TaskBoard key={project.key} project={project.key} />}
 
       {tab === 'conversations' && (
-        <section className="max-w-4xl">
-          {conversations.length === 0 ? (
-            <p className="text-fs13 text-stone-500">尚未关联会话。</p>
+        <section className="max-w-4xl space-y-3">
+          {conversations.length > 0 && (
+            <ConversationFilterBar
+              conversations={conversations}
+              value={filter}
+              onChange={setFilter}
+              projects={[]}
+              fields={['query', 'source']}
+              placeholder="搜索关联会话"
+              trailing={
+                <Button onClick={() => setLinking(true)} className="shrink-0 max-md:h-10 max-md:px-3.5">
+                  <Link2 className="size-3.5" />
+                  关联会话
+                </Button>
+              }
+            />
+          )}
+          {filtered.length === 0 ? (
+            conversations.length ? (
+              <p className="text-fs13 text-stone-500">没有匹配的会话。</p>
+            ) : (
+              <button type="button" onClick={() => setLinking(true)} className={clsx(addCardClass, 'py-4')}>
+                <Link2 className="size-4" />
+                关联会话
+              </button>
+            )
           ) : (
             <ul aria-label="关联会话" className="divide-y divide-stone-200 border-y border-stone-200 dark:divide-stone-800 dark:border-stone-800">
               {shown.map((conversation) => (
@@ -91,7 +102,7 @@ function ProjectOverview({ project, initialTab }: { project: Project; initialTab
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-fs14 font-medium">{conversation.name}</span>
                       <span className="flex items-center gap-1.5 text-fs12 text-stone-500" title={watchLabel(conversation.watch)}>
-                        <StatusDot watch={conversation.watch} />
+                        {['error', 'paused', 'off'].includes(watchTone(conversation.watch)) && <StatusDot watch={conversation.watch} />}
                         {chatLabel(conversation.chat)} · {modeLabel(conversation.mode)}
                         {conversation.projects.length > 1 && ` · 共关联 ${conversation.projects.length} 个项目`}
                       </span>

@@ -33,7 +33,7 @@ function RetentionForm({ config }: { config: Config }) {
         }
       >
         <div className="space-y-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-3 sm:justify-start">
             <label className="flex items-center gap-2 text-fs13 text-stone-500">
               <input
                 type="number"
@@ -53,7 +53,7 @@ function RetentionForm({ config }: { config: Config }) {
               disabled={busy || changed}
               onClick={() => void copy(command, '已复制，请在运行 deck 的电脑上执行')}
               title="复制清理命令"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-stone-200 px-2.5 text-fs12 text-stone-600 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-stone-200 px-3 text-fs12 text-stone-600 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 max-md:h-10 dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800"
             >
               <Copy className="size-3.5" />
               复制命令

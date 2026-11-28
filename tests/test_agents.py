@@ -180,3 +180,31 @@ def test_permission_hook_waits_for_owner_decision_and_expires_on_timeout(store, 
     expired = permission_hook.handle_request(store, run_id, payload, poll_interval=0.01, timeout=0.03)
     assert expired['hookSpecificOutput']['decision']['behavior'] == 'deny'
     assert store.agent_permissions(run=run_id)[0]['status'] == 'expired'
+
+
+def test_attachments_stream_progress_and_overview(store, config, setup):
+    raw = {'resourceRefs': [{'contentType': 'image', 'download': {'arguments': {'mediaId': 'm1'}}}]}
+    store.add_messages(1, [Message('dingtalk', 'img', 'cid', 'u1', '王芳', '[图片消息](mediaId=m1) 报错图',
+                                   datetime.now(timezone.utc), raw=raw)], {'ME'})
+    mid = store.db.execute("SELECT id FROM messages WHERE remote_id = 'img'").fetchone()[0]
+    actions.link_task_message(store, setup['task'], [mid])
+    store.media_dir.mkdir(exist_ok=True)
+    img_path = store.media_dir / f'{mid}-0.png'
+    img_path.write_bytes(b'\x89PNG\r\n\x1a\n' + b'\x00' * 16)
+    stream_script = """#!/bin/sh
+printf '%s\\n' "$@" > ../args.txt
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"src/app.py"}},{"type":"text","text":"已定位原因"}]}}\\n'
+printf '{"type":"result","is_error":false,"result":"已定位并修复","session_id":"s-stream"}\\n'
+"""
+    setup['cli'](stream_script)
+    agents.start(store, config, setup['task'])
+    os.waitpid(store.agent_runs()[0]['pid'], 0)
+    assert agents.check_once(store, config) == 1
+    folder = config.home / 'agents' / f"task-{setup['task']}"
+    assert str(img_path) in (folder / 'args.txt').read_text()
+    assert agents._session(store, setup['task'], folder) == 's-stream'
+    prog = agents.progress(store, config, setup['task'])
+    assert [s['kind'] for s in prog['steps']] == ['tool', 'note', 'done']
+    assert 'Read src/app.py' in prog['steps'][0]['text']
+    ov = agents.overview(store, config)
+    assert ov['running'] == 0 and ov['worktrees'] == 1 and ov['items'][0]['task_id'] == setup['task']

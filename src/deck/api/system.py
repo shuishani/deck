@@ -66,12 +66,13 @@ def assistant_read(ctx, args):
 
 @op("assistant.discuss", "POST", r"/api/assistant", "write",
     "向管家提问：管家按需查询消息、需回复和任务；要修改或发送时只生成待确认操作，不直接执行",
-    params={"question*": "string 本轮问题，最多4000字", "request_id*": "string 本次请求唯一编号",
-            "after": "integer 最后一轮 id，首次为空", "restart": "boolean 明确开始新一轮，不删除旧记录"})
+    params={"question": "string 本轮问题，最多4000字（附带图片时可留空）", "request_id*": "string 本次请求唯一编号",
+            "after": "integer 最后一轮 id，首次为空", "restart": "boolean 明确开始新一轮，不删除旧记录",
+            "images": "string[] 可选：最多 4 张图片（data:image/...;base64,...）"})
 def assistant_discuss(ctx, args):
     try:
         return assistant.discuss(ctx.store, ctx.config, args.get("question", ""), args.get("request_id", ""),
-                                 args.get("after"), restart=bool_arg(args, "restart"))
+                                 args.get("after"), restart=bool_arg(args, "restart"), images=args.get("images"))
     except AssistantTurnConflict as error:
         raise ApiError(409, str(error)) from None
 

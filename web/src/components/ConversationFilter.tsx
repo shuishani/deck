@@ -61,6 +61,7 @@ export function ConversationFilterBar({
   placeholder = '搜索会话或项目',
   counts,
   leading,
+  trailing,
 }: {
   conversations: Filterable[]
   value: ConversationFilter
@@ -73,6 +74,8 @@ export function ConversationFilterBar({
   counts?: (source: 'all' | Source) => number
   /** 放在搜索框左边同一行，例如分类切换。 */
   leading?: ReactNode
+  /** 放在搜索框右边同一行，例如操作按钮。 */
+  trailing?: ReactNode
 }) {
   const projectName = (key: string) => projects.find((p) => p.key === key)?.name ?? key
   const count = (skip: FilterField, test: (g: Filterable) => boolean) =>
@@ -102,8 +105,8 @@ export function ConversationFilterBar({
 
   return (
     <div className="space-y-2">
-      {(leading || showSearch || showProject) && (
-        <div className="flex flex-wrap gap-1.5">
+      {(leading || showSearch || showProject || trailing) && (
+        <div className="flex flex-wrap items-center gap-1.5">
           {leading}
           {showSearch && (
             <label className="flex h-8 min-w-40 flex-1 items-center gap-2 rounded-lg bg-stone-100 px-2.5 max-md:h-10 max-md:px-3 dark:bg-stone-800">
@@ -126,6 +129,7 @@ export function ConversationFilterBar({
               className="h-8 max-w-[10.5rem] shrink-0 rounded-lg bg-stone-100 px-2.5 text-fs12 text-stone-600 max-md:h-10 max-md:px-3 max-md:text-fs13 dark:bg-stone-800 dark:text-stone-300"
             />
           )}
+          {trailing}
         </div>
       )}
       {fields.includes('source') && present.length > 1 && (

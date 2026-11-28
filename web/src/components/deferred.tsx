@@ -39,6 +39,6 @@ export function deferred<P extends object>(load: () => Promise<ComponentType<P>>
         {error && <Button onClick={() => { setError(false); setAttempt((value) => value + 1) }} className="max-md:h-11">重试加载</Button>}
       </div>
     )
-    return props.onClose ? <Dialog open title={title} onClose={props.onClose}>{feedback}</Dialog> : feedback
+    return props.onClose ? <Dialog open trackHistory={false} title={title} onClose={props.onClose}>{feedback}</Dialog> : feedback
   }
 }

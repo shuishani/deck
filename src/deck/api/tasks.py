@@ -64,6 +64,19 @@ def agent_diff(ctx, args):
     return agents.diff(ctx.store, int(args["id"]))
 
 
+@op("tasks.agent_progress", "GET", r"/api/tasks/(?P<id>\d+)/agent/progress", "read",
+    "查看任务最近一次 agent 运行的实时或历史执行步骤",
+    params={"id*": "integer 任务 id"})
+def agent_progress(ctx, args):
+    return agents.progress(ctx.store, ctx.config, int(args["id"]))
+
+
+@op("agents.overview", "GET", r"/api/agents/overview", "read",
+    "查看所有任务的 agent 运行状态与 worktree 占用情况")
+def agents_overview(ctx, _args):
+    return agents.overview(ctx.store, ctx.config)
+
+
 @op("tasks.agent_stop", "POST", r"/api/tasks/(?P<id>\d+)/agent/stop", "write",
     "手动停止任务当前正在运行的 agent", web_only=True,
     params={"id*": "integer 任务 id"})

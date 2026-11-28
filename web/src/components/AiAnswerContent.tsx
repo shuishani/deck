@@ -68,10 +68,11 @@ export function AiAnswerContent({ result, onNavigate, onAct, acting = null }: {
   const link = (ref: AiReference) => ({
     href: ref.kind === 'task' ? href({ name: 'tasks' }) : href({ name: 'messages', conversation: ref.conversation_id, anchor: ref.id }),
     onClick: (event: MouseEvent) => {
-      onNavigate()
       if (ref.kind === 'task') {
         event.preventDefault()
         openTaskDetail(ref.id)
+      } else {
+        onNavigate()
       }
     },
   })
@@ -104,7 +105,7 @@ export function AiAnswerContent({ result, onNavigate, onAct, acting = null }: {
               action={action}
               busy={acting !== null}
               onAct={onAct && ((confirm) => onAct(index, confirm))}
-              onOpenTask={(id) => { onNavigate(); openTaskDetail(id) }}
+              onOpenTask={(id) => openTaskDetail(id)}
               onOpenConversation={(id) => { onNavigate(); navigate({ name: 'messages', conversation: id }) }}
             />
           ))}

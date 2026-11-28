@@ -69,6 +69,7 @@ export function ConversationSettingsDialog({ conversations, onClose }: { convers
   return (
     <Dialog
       open
+      fullScreenMobile
       onClose={busy ? () => {} : onClose}
       title={many ? `设置 ${conversations.length} 个会话` : `会话设置 · ${conversations[0].name}`}
       footer={
@@ -123,7 +124,7 @@ export function ConversationSettingsDialog({ conversations, onClose }: { convers
             {scope === null
               ? '需回复范围不同，不改。'
               : direct && (scope === 'all' || scope === 'mentions')
-                ? '单聊消息都计入需回复。'
+                ? '私聊消息都计入需回复。'
                 : REPLY_SCOPES.find((s) => s.id === scope)?.hint}
           </p>
           {scope === 'keywords' && (

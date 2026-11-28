@@ -1,3 +1,4 @@
+import clsx from 'clsx'
 import { FolderGit2, FolderKanban, ListTodo, MessagesSquare, Plus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { Project } from '../api'
@@ -6,7 +7,7 @@ import { CardSkeleton, EmptyState, ErrorBar } from '../components/Feedback'
 import { Page, PageHeader } from '../components/PageHeader'
 import { ProjectDialog } from '../components/ProjectDialog'
 import { SourceBadge } from '../components/SourceBadge'
-import { Button } from '../components/ui'
+import { Button, addCardClass } from '../components/ui'
 import { useTasks } from '../tasks'
 import { SOURCES } from '../platforms'
 import { href } from '../router'
@@ -23,12 +24,6 @@ export function Projects() {
         <PageHeader
           title="项目"
           subtitle={overview ? `${overview.length} 个项目` : undefined}
-          actions={
-            <Button variant="primary" onClick={() => setCreating(true)}>
-              <Plus className="size-3.5" />
-              <span className="max-md:hidden">新建项目</span>
-            </Button>
-          }
         />
       }
     >
@@ -47,11 +42,21 @@ export function Projects() {
           }
         />
       )}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {overview?.map((project) => (
-          <ProjectCard key={project.key} project={project} />
-        ))}
-      </div>
+      {overview && overview.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {overview.map((project) => (
+            <ProjectCard key={project.key} project={project} />
+          ))}
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className={clsx(addCardClass, 'py-4 sm:min-h-32 sm:p-4')}
+          >
+            <Plus className="size-4" />
+            新建项目
+          </button>
+        </div>
+      )}
       <ProjectDialog open={creating} onClose={() => setCreating(false)} />
     </Page>
   )

@@ -23,6 +23,6 @@ export const REPLY_SCOPES: { id: ReplyScope['scope']; label: string; hint: strin
   { id: 'off', label: '不计入', hint: '消息照常保存，不计入需回复。' },
 ]
 
-export const chatLabel = (chat: Conversation['chat']) => (chat === 'direct' ? '单聊' : '群聊')
+export const chatLabel = (chat: Conversation['chat']) => (chat === 'direct' ? '私聊' : '群聊')
 
 export const scopeLabel = (scope: ReplyScope['scope']) => REPLY_SCOPES.find((item) => item.id === scope)?.label ?? scope

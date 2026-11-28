@@ -580,7 +580,7 @@ const PAGES = [
     assert.equal(await page.getByRole('button', { name: '保存', exact: true }).isDisabled(), true)
   } },
   { name: 'settings-reminders-quiet', hash: '#/settings/reminders', act: async (page) => {
-    await page.getByText('这段时间不推送提醒，结束后仍未处理的照常推送；不影响需回复。可跨午夜。', { exact: true }).waitFor()
+    await page.getByText('时段内暂停推送，结束后仍未处理的照常推送（支持跨午夜）。', { exact: true }).waitFor()
     assert.equal(await page.locator('input[aria-label="免打扰开始"]').inputValue(), '22:00')
     assert.equal(await page.locator('input[aria-label="免打扰结束"]').inputValue(), '08:00')
     await page.getByRole('switch', { name: '免打扰', exact: true }).click()

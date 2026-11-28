@@ -84,6 +84,7 @@ export function TaskDialog({ draft, onClose }: { draft: TaskDraft | null; onClos
   return (
     <Dialog
       open
+      fullScreenMobile
       onClose={busy ? () => {} : onClose}
       title={draft.source ? '消息转任务' : '新建任务'}
       footer={

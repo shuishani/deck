@@ -4,6 +4,7 @@ const AI = {
   enabled: true,
   provider: 'openai-compatible', base_url: 'https://api.example.com/v1', model: 'gpt-5.5',
   api_key_keychain: 'deck-ai', max_output_tokens: 8192,
+  butler_auto_triage: true, butler_auto_agent: true, butler_prompt: '',
   configured: true, endpoint_approved: true,
   usage: { input_tokens: 120000, output_tokens: 30000, total_tokens: 150000, requests: 8 },
 }

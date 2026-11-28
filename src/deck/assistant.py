@@ -30,12 +30,42 @@ SYSTEM = ("你是 deck 管家，帮用户了解会话消息、需回复和任务
           "只在用户明确要求时提出修改或发送，不顺手多做。"
           "任务属于哪个项目不确定（包括会话关联了多个项目），或用户提到的会话、任务等对象有多个候选、指代不明确时，先列出候选问用户，不要猜或替用户选。"
           "会话档位 off/listen/ai/draft 即 停止监听/仅监听/AI 可读/AI 回复；AI 回复档（draft）下后台管家超时未回时可直接代答或追问。"
+          "消息含图片（images > 0）且需要看图确认时，用 view_images 查看；含文件附件（files）且需要读内容时，用 read_attachment 查看。"
           "引用消息用 [M编号]，任务用 [T编号]，只引用工具返回过的编号。回答简洁，先给结论。")
 
 
-def validate_request(question, request_id, after, restart) -> str:
-    if not isinstance(question, str) or not question.strip() or len(question) > 4000:
-        raise ValueError("问题须为 1～4000 字的文本")
+_DATA_IMAGE = re.compile(r"^data:image/(?:jpeg|png|gif|webp);base64,[A-Za-z0-9+/=\s]+$")
+
+
+def _validate_images(images) -> list[dict]:
+    if not images:
+        return []
+    if not isinstance(images, list) or len(images) > ai.MAX_IMAGES * 2:
+        raise ValueError(f"最多附带 {ai.MAX_IMAGES} 张图片")
+    parts: list[dict] = []
+    count = 0
+    for item in images:
+        if isinstance(item, dict) and item.get("type") in ("text", "image_url"):
+            parts.append(item)
+            if item.get("type") == "image_url":
+                count += 1
+        elif isinstance(item, str) and len(item) <= 6_000_000 and _DATA_IMAGE.match(item):
+            parts.append({"type": "image_url", "image_url": {"url": item}})
+            count += 1
+        else:
+            raise ValueError("图片格式无效或超过大小限制（仅支持 PNG/JPEG/GIF/WebP）")
+    if count > ai.MAX_IMAGES:
+        raise ValueError(f"最多附带 {ai.MAX_IMAGES} 张图片")
+    return parts
+
+
+def validate_request(question, request_id, after, restart, *, has_images: bool = False) -> str:
+    if not isinstance(question, str) or len(question) > 4000:
+        raise ValueError("问题须为不超过 4000 字的文本")
+    if not question.strip():
+        if not has_images:
+            raise ValueError("问题须为 1～4000 字的文本")
+        question = "请看附图"
     if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", request_id):
         raise ValueError("请求编号格式无效")
     if after is not None and (type(after) is not int or after <= 0):
@@ -128,14 +158,20 @@ class _Run:
         self.tasks: set[int] = set()
         self.limited = False
         self.actions: list[dict] = []
+        self._images: list[dict] = []
 
     # --- 共用 ---
 
     def _message(self, row) -> dict:
         data = ai.message_context(row)
         self.messages.add(row["id"])
-        return {"id": row["id"], "conversation_id": row["conversation"], "conversation": row["conversation_name"],
+        item = {"id": row["id"], "conversation_id": row["conversation"], "conversation": row["conversation_name"],
                 "sender": data["title"], "is_me": data["is_me"], "at": _local(row["sent_at"]), "text": data["text"]}
+        if data.get("images"):
+            item["images"] = data["images"]
+        if data.get("files"):
+            item["files"] = data["files"]
+        return item
 
     def _readable_tasks(self) -> set[int]:
         return {row["id"] for row in self.store.tasks(ai_only=True)}
@@ -167,7 +203,7 @@ class _Run:
         groups = attention.threads(attention.attention(self.store, self.config))
         return {"conversations": [{
             "id": row["id"], "name": row["name"], "source": row["source"],
-            "chat": "单聊" if row["chat"] == "direct" else "群聊",
+            "chat": "私聊" if row["chat"] == "direct" else "群聊",
             "mode": row["mode"], "reply_scope": row["rules"]["scope"], "keywords": row["rules"]["keywords"],
             "projects": row["projects"],
             "unread": f"{row['unread_count']}+" if row["unread_more"] else row["unread_count"],
@@ -204,6 +240,25 @@ class _Run:
             mine=None if from_me is None else bool(from_me), since=since and _utc(since, "since"),
             until=until and _utc(until, "until"), readable=True, live=True, limit=limit + 1)
         return {"messages": [self._message(row) for row in reversed(rows[:limit])], "more": len(rows) > limit}
+
+    def view_images(self, message_id: int) -> dict:
+        row = ai.readable_message(self.store, message_id)
+        if not row:
+            raise LookupError(f"消息 {message_id} 不存在或 AI 不可读")
+        parts = ai.image_parts(self.store, self.config, [row])
+        if not parts:
+            raise ValueError("这条消息没有可查看的图片，或图片下载失败")
+        self.messages.add(row["id"])
+        self._images.extend(parts)
+        return {"message_id": message_id, "images": len(parts) // 2, "note": "图片已附在下一条用户消息中，请结合图片回答"}
+
+    def read_attachment(self, message_id: int, index: int = 0) -> dict:
+        row = ai.readable_message(self.store, message_id)
+        if not row:
+            raise LookupError(f"消息 {message_id} 不存在或 AI 不可读")
+        name, text = ai.read_attachment_text(self.store, self.config, row, int(index))
+        self.messages.add(row["id"])
+        return {"message_id": message_id, "name": name, "text": text}
 
     def list_tasks(self, project: str = "", status: str = "", query: str = "", requester: str = "") -> dict:
         if status and status not in labels.TASK_STATUSES:
@@ -409,16 +464,20 @@ class _Run:
             text = text[:RESULT_LIMIT] + "…（结果过长已截断，请加筛选条件缩小范围）"
         return text
 
-    def answer(self, question: str, history: list[dict]) -> dict:
+    def answer(self, question: str, history: list[dict], *, images: list[dict] | None = None) -> dict:
         now = datetime.now().astimezone()
         offset = now.strftime("%z")
         system = SYSTEM.format(now=now.strftime("%Y-%m-%d %H:%M"), weekday=WEEKDAYS[now.weekday()],
-                               offset=f"{offset[:3]}:{offset[3:]}")
-        messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": question}]
+                               offset=f"{offset[:3]}:{offset[3:]}") + ai.butler_preference(self.store)
+        user_msg = [{"type": "text", "text": question}, *images] if images else question
+        messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_msg}]
         tools = specs()
         tokens = [0, 0]
         for rounds in range(1, MAX_ROUNDS + 1):
-            if len(json.dumps(messages, ensure_ascii=False)) > REQUEST_LIMIT:
+            text_size = sum(len(json.dumps(m["content"], ensure_ascii=False)) if isinstance(m.get("content"), str)
+                            else sum(len(p.get("text", "")) for p in (m.get("content") or []) if isinstance(p, dict))
+                            for m in messages)
+            if text_size > REQUEST_LIMIT:
                 raise ai.RequestError("对话和查询结果过长，请开始新一轮或把问题说得更具体；未静默截断")
             reply = ai.complete(self.store, messages, action="ai.assistant", tools=tools)
             tokens = [a + b for a, b in zip(tokens, reply["tokens"])]
@@ -428,6 +487,9 @@ class _Run:
             for call in reply["tool_calls"]:
                 messages.append({"role": "tool", "tool_call_id": call["id"],
                                  "content": self.call(call["function"]["name"], call["function"].get("arguments"))})
+            if self._images:
+                messages.append({"role": "user", "content": [{"type": "text", "text": "以下是你查看的消息图片："}, *self._images]})
+                self._images.clear()
         else:
             raise ai.ModelError("管家查询次数超过上限，请把问题说得更具体")
         seen = {"M": self.messages, "T": self.tasks}
@@ -444,7 +506,7 @@ class _Run:
 
 # 工具：名称 → （说明，参数）。参数写法同操作注册表：键以 * 结尾为必填，值为「类型 说明」。
 TOOLS: dict[str, tuple[str, dict[str, str]]] = {
-    "list_conversations": ("全部会话：名称、平台、单聊/群聊、档位 mode、需回复范围、关联项目、未读数、是否需回复、最后消息时间、AI 能否读正文",
+    "list_conversations": ("全部会话：名称、平台、私聊/群聊、档位 mode、需回复范围、关联项目、未读数、是否需回复、最后消息时间、AI 能否读正文",
                            {"query": "string 按会话名筛选", "project": "string 只看关联了该项目的会话（项目 key）"}),
     "needs_reply": ("需回复（每个会话一项，含等待分钟数、是否超时）；AI 可读的会话附最近的消息",
                     {"conversation_id": "integer 只看这个会话"}),
@@ -453,6 +515,10 @@ TOOLS: dict[str, tuple[str, dict[str, str]]] = {
                        "sender": "string 发送人包含", "since": "string 起始时间（含），本地时间 YYYY-MM-DD 或 YYYY-MM-DD HH:MM",
                        "until": "string 截止时间（不含），格式同 since", "from_me": "boolean true 只看我发的，false 只看别人发的",
                        "limit": "integer 条数，默认 50，最多 100"}),
+    "view_images": ("查看一条 AI 可读消息里的图片附件（当消息有 images 字段且需要看图时调用）",
+                    {"message_id*": "integer 消息编号"}),
+    "read_attachment": ("读取一条 AI 可读消息里的文本或 Word(.docx) 文件附件内容（当消息有 files 字段时调用）",
+                        {"message_id*": "integer 消息编号", "index": "integer 附件序号（从 files 里的 index 取，默认 0）"}),
     "list_tasks": ("任务列表（描述和处理记录截取前 200 字，含提出人）；status 为 todo/doing/review/done",
                    {"project": "string 项目 key", "status": "string 状态", "query": "string 标题或描述包含",
                     "requester": "string 按提出人姓名或平台 sender_id 筛选"}),
@@ -527,8 +593,9 @@ def read(store: Store) -> dict:
 
 
 def discuss(store: Store, config: Config, question: str, request_id: str, after: int | None, *,
-            restart: bool = False) -> dict:
-    question = validate_request(question, request_id, after, restart)
+            restart: bool = False, images: list | None = None) -> dict:
+    image_parts = _validate_images(images)
+    question = validate_request(question, request_id, after, restart, has_images=bool(image_parts))
     if store.assistant_request(request_id):
         store.claim_assistant_turn(request_id, question, after, restart)
         return read(store)
@@ -541,7 +608,7 @@ def discuss(store: Store, config: Config, question: str, request_id: str, after:
     if not claimed:
         return read(store)
     try:
-        store.finish_assistant_turn(row["id"], _Run(store, config).answer(question, history))
+        store.finish_assistant_turn(row["id"], _Run(store, config).answer(question, history, images=image_parts))
     except Exception as error:  # noqa: BLE001 - 失败可见，不自动重放；异常原文可能含消息内容，只记类型。
         reason = str(error) if isinstance(error, (ai.ModelError, ai.RequestError)) else type(error).__name__
         store.finish_assistant_turn(row["id"], None, reason)

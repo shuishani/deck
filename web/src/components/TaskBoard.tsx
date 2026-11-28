@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { CalendarDays, MessageSquare, MoreHorizontal } from 'lucide-react'
+import { CalendarDays, MessageSquare, MoreHorizontal, Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { Task, TaskStatus } from '../api'
 import { dueDate } from '../format'
@@ -8,12 +8,12 @@ import { useActions, useData } from '../state'
 import { isOverdue, statuses, useTaskActions, useTaskReply, useTasks } from '../tasks'
 import { ErrorBar } from './Feedback'
 import { AiTag, LevelTag, ProjectTag } from './Tags'
-import { ConfirmDialog, Menu } from './ui'
+import { ConfirmDialog, Menu, addCardClass } from './ui'
 
-export function TaskBoard({ project }: { project?: string }) {
+export function TaskBoard({ project, canAdd = true }: { project?: string; canAdd?: boolean }) {
   const tasks = useTasks()
   const { tasksError } = useData()
-  const { bump } = useActions()
+  const { bump, openTask } = useActions()
   const [column, setColumn] = useState<TaskStatus>('todo')
   // 完成带来源的任务后问一句要不要回群说明；卡片换列会重建，所以放在看板这层。
   const [finished, setFinished] = useState<Task | null>(null)
@@ -45,7 +45,7 @@ export function TaskBoard({ project }: { project?: string }) {
             <section
               key={status.id}
               className={clsx(
-                'flex min-h-40 flex-col rounded-xl bg-stone-100/70 p-2 dark:bg-stone-900/60',
+                'flex flex-col md:min-h-40 md:rounded-xl md:bg-stone-100/70 md:p-2 dark:md:bg-stone-900/60',
                 column !== status.id && 'max-md:hidden',
               )}
             >
@@ -59,7 +59,18 @@ export function TaskBoard({ project }: { project?: string }) {
                 {items.map((task) => (
                   <TaskCard key={task.id} task={task} showProject={!project} onFinished={setFinished} />
                 ))}
-                {items.length === 0 && <p className="px-2 py-6 text-center text-fs12 text-stone-400">暂无</p>}
+                {items.length === 0 && status.id !== 'todo' && <p className="px-2 py-6 text-center text-fs12 text-stone-400">暂无</p>}
+                {status.id === 'todo' && (
+                  <button
+                    type="button"
+                    disabled={!canAdd}
+                    onClick={() => openTask({ project: project ?? null })}
+                    className={clsx(addCardClass, 'py-3')}
+                  >
+                    <Plus className="size-4" />
+                    新建任务
+                  </button>
+                )}
               </div>
             </section>
           )
@@ -117,7 +128,14 @@ function TaskCard({ task, showProject, onFinished }: { task: Task; showProject: 
     urgent || task.created_by === 'ai' || (showProject && !!projectName) || !!task.due || !!task.source || task.message_count > 1
 
   return (
-    <article className="group rounded-lg border border-stone-200 bg-white p-3 shadow-sm shadow-stone-900/[0.02] dark:border-stone-800 dark:bg-stone-900">
+    <article
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest('button, a')) return
+        if (window.getSelection()?.toString()) return
+        openTaskDetail(task.id)
+      }}
+      className="group cursor-pointer rounded-lg border border-stone-200 bg-white p-3 shadow-sm shadow-stone-900/[0.02] transition-colors hover:border-stone-300 dark:border-stone-800 dark:bg-stone-900 dark:hover:border-stone-700"
+    >
       <div className="flex items-start gap-2">
         <h4 className="min-w-0 flex-1 leading-snug font-medium">
           <button

@@ -40,7 +40,7 @@ export function AssistActivity({ event, onNavigate, deciding, onDecidePermission
         ) : (
           <p className={clsx('text-fs12', PERMISSION_STATUS[event.status][1])}>{PERMISSION_STATUS[event.status][0]}</p>
         )}
-        <button onClick={() => { onNavigate(); openTaskDetail(event.task_id) }} className="text-fs12 text-accent-600 hover:underline">查看任务</button>
+        <button onClick={() => openTaskDetail(event.task_id)} className="text-fs12 text-accent-600 hover:underline">查看任务</button>
       </div>
     )
   }
@@ -91,7 +91,7 @@ export function AssistActivity({ event, onNavigate, deciding, onDecidePermission
       <p className="text-fs12 text-stone-400">后台处理</p>
       <p>{text}</p>
       {note && <p className="text-fs12 text-stone-500 dark:text-stone-400">{note}</p>}
-      <button onClick={() => { onNavigate(); openTaskDetail(event.task_id) }} className="text-fs12 text-accent-600 hover:underline">查看任务</button>
+      <button onClick={() => openTaskDetail(event.task_id)} className="text-fs12 text-accent-600 hover:underline">查看任务</button>
     </div>
   )
 }

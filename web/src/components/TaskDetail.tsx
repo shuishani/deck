@@ -41,6 +41,7 @@ export function TaskDetail({ id, onClose }: { id: number | null; onClose: () => 
   return (
     <Dialog
       open
+      fullScreenMobile
       onClose={onClose}
       width="max-w-2xl"
       title={task ? task.title : '任务'}
@@ -49,10 +50,7 @@ export function TaskDetail({ id, onClose }: { id: number | null; onClose: () => 
           <>
             {config?.ai_ready && (
               <Button
-                onClick={() => {
-                  onClose()
-                  openAskAi(`关于任务 #${task.id}「${task.title}」：`)
-                }}
+                onClick={() => openAskAi(`关于任务 #${task.id}「${task.title}」：`)}
               >
                 <Sparkles className="size-3.5" />
                 问管家
@@ -83,58 +81,56 @@ export function TaskDetail({ id, onClose }: { id: number | null; onClose: () => 
             <p className="text-fs13 leading-relaxed whitespace-pre-wrap text-stone-600 dark:text-stone-300">{task.description}</p>
           )}
           <AgentRuns task={task} runs={data.agent_runs} repo={!!overview?.find((p) => p.key === task.project)?.repo} />
-          <details>
-            <summary className="min-h-9 cursor-pointer content-center text-fs13 font-semibold">
-              相关消息 <span className="ml-1 text-fs12 font-normal text-stone-400 tabular-nums">{data.messages.length + data.missing.length}</span>
-            </summary>
-            <p className="mb-2 text-fs12 text-stone-400">通过消息的「转为任务」或「多选」关联更多消息。</p>
-            <ol className="divide-y divide-stone-100 overflow-hidden rounded-xl border border-stone-200 dark:divide-stone-800 dark:border-stone-800">
-              {data.messages.map((message) => {
-                const primary = task.source?.message_id === message.id
-                return (
-                  <li key={message.id}>
-                    <MessageItem message={{ ...message, tasks: message.tasks?.filter((t) => t.id !== task.id) }} variant="list" showConversation />
-                    <div className="flex items-center gap-1 px-3 pb-2 pl-[3.25rem] text-fs12">
-                      {primary && (
-                        <span className="rounded bg-stone-100 px-1.5 leading-[18px] text-stone-500 dark:bg-stone-800 dark:text-stone-400">
-                          来源
-                        </span>
-                      )}
-                      <a
-                        href={href({ name: 'messages', conversation: message.conversation_id, anchor: message.id })}
-                        onClick={onClose}
-                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-stone-500 hover:bg-stone-100 hover:text-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-200"
-                      >
-                        <Crosshair className="size-3" />
-                        定位原消息
-                      </a>
-                      {!primary && (
-                        <button
-                          onClick={() => void unlink(message)}
-                          disabled={removing === message.id}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-stone-500 hover:bg-stone-100 hover:text-red-600 disabled:opacity-50 dark:hover:bg-stone-800"
+          {data.messages.length + data.missing.length > 0 && (
+            <details>
+              <summary className="min-h-9 cursor-pointer content-center text-fs13 font-semibold">
+                相关消息 <span className="ml-1 text-fs12 font-normal text-stone-400 tabular-nums">{data.messages.length + data.missing.length}</span>
+              </summary>
+              <ol className="mt-1 divide-y divide-stone-100 overflow-hidden rounded-xl border border-stone-200 dark:divide-stone-800 dark:border-stone-800">
+                {data.messages.map((message) => {
+                  const primary = task.source?.message_id === message.id
+                  return (
+                    <li key={message.id}>
+                      <MessageItem message={{ ...message, tasks: message.tasks?.filter((t) => t.id !== task.id) }} variant="list" showConversation />
+                      <div className="flex items-center gap-1 px-3 pb-2 pl-[3.25rem] text-fs12">
+                        {primary && (
+                          <span className="rounded bg-stone-100 px-1.5 leading-[18px] text-stone-500 dark:bg-stone-800 dark:text-stone-400">
+                            来源
+                          </span>
+                        )}
+                        <a
+                          href={href({ name: 'messages', conversation: message.conversation_id, anchor: message.id })}
+                          onClick={onClose}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-stone-500 hover:bg-stone-100 hover:text-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-200"
                         >
-                          <X className="size-3" />
-                          移出任务
-                        </button>
-                      )}
-                    </div>
+                          <Crosshair className="size-3" />
+                          定位原消息
+                        </a>
+                        {!primary && (
+                          <button
+                            onClick={() => void unlink(message)}
+                            disabled={removing === message.id}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-stone-500 hover:bg-stone-100 hover:text-red-600 disabled:opacity-50 dark:hover:bg-stone-800"
+                          >
+                            <X className="size-3" />
+                            移出任务
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+                {data.missing.length > 0 && (
+                  <li className="px-3 py-2.5 text-fs12 text-stone-400">
+                    {data.missing.length} 条消息已过保留期限被清理
+                    {task.source && data.missing.includes(task.source.message_id) && (
+                      <span>；来源消息原文：{task.source.sender_name}：{task.source.text}</span>
+                    )}
                   </li>
-                )
-              })}
-              {data.missing.length > 0 && (
-                <li className="px-3 py-2.5 text-fs12 text-stone-400">
-                  {data.missing.length} 条消息已过保留期限被清理
-                  {task.source && data.missing.includes(task.source.message_id) && (
-                    <span>；来源消息原文：{task.source.sender_name}：{task.source.text}</span>
-                  )}
-                </li>
-              )}
-              {data.messages.length + data.missing.length === 0 && (
-                <li className="px-3 py-6 text-center text-fs12 text-stone-400">这个任务没有关联消息</li>
-              )}
-            </ol>
-          </details>
+                )}
+              </ol>
+            </details>
+          )}
           <Resolution key={`resolution-${task.id}`} task={task} />
         </div>
       )}
@@ -177,6 +173,7 @@ function Meta({ task, projectName }: { task: Task; projectName?: string }) {
 function Resolution({ task }: { task: Task }) {
   const { update } = useTaskActions()
   const toast = useToast()
+  const [open, setOpen] = useState(!!task.resolution.trim())
   const [text, setText] = useState(task.resolution)
   const [base, setBase] = useState(task.resolution)
   const [outdated, setOutdated] = useState(false)
@@ -185,6 +182,7 @@ function Resolution({ task }: { task: Task }) {
   if (task.resolution !== base) {
     setBase(task.resolution)
     if (text === base) setText(task.resolution)
+    if (task.resolution.trim()) setOpen(true)
     setOutdated(text !== base && text !== task.resolution)
   }
 
@@ -193,17 +191,30 @@ function Resolution({ task }: { task: Task }) {
     const ok = await update(task.id, { resolution: text.trim() })
     setBusy(false)
     if (ok) {
-      setText(text.trim())
+      const next = text.trim()
+      setText(next)
       setOutdated(false)
+      if (!next) setOpen(false)
       toast('已保存处理记录')
     }
   }
 
-  return (
-    <section>
-      <header className="mb-2">
+  if (!open) {
+    return (
+      <section className="flex items-center justify-between gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
         <h3 className="text-fs13 font-semibold">处理记录</h3>
-        <p className="mt-0.5 text-fs12 text-stone-400">记录原因、处理方式、验证结果，以及尚未核对的事项。保存不会改变任务状态。</p>
+        <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+          添加记录
+        </Button>
+      </section>
+    )
+  }
+
+  return (
+    <section className="border-t border-stone-100 pt-3 dark:border-stone-800">
+      <header className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-fs13 font-semibold">处理记录</h3>
+        <span className="text-fs12 text-stone-400">保存不改变任务状态</span>
       </header>
       <textarea
         value={text}
@@ -216,7 +227,10 @@ function Resolution({ task }: { task: Task }) {
         className={`${inputClass} resize-y leading-[1.6]`}
       />
       <div className="mt-2 flex items-center justify-end gap-2">
-        {dirty && <span className="text-fs12 text-stone-400">{outdated ? '处理记录已在别处更新，保存将覆盖；有未保存的修改' : '有未保存的修改'}</span>}
+        {dirty && <span className="text-fs12 text-stone-400">{outdated ? '已在别处更新，保存将覆盖' : '有未保存的修改'}</span>}
+        {!task.resolution.trim() && !dirty && (
+          <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>收起</Button>
+        )}
         <Button variant="primary" size="sm" onClick={() => void save()} disabled={!dirty || busy}>
           {busy ? '保存中…' : '保存处理记录'}
         </Button>
