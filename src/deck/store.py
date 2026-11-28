@@ -28,7 +28,7 @@ def _revision(raw: dict | str | None) -> tuple:
 # 会话 c 关联了项目 ?（会话可关联 0 到多个项目；按项目看时关联即算，用 EXISTS 不会因多关联重复出现）。
 _IN_PROJECT = "EXISTS (SELECT 1 FROM project_conversations pc WHERE pc.conversation = c.id AND pc.project = ?)"
 
-# AI 可读的档位（AI 可读、自动起草）：低于这两档时起草和管家都不读取正文，也不使用已有的 AI 结果。
+# AI 可读的档位（AI 可读、AI 回复）：低于这两档时起草和管家都不读取正文，也不使用已有的 AI 结果。
 READABLE_MODES = ("ai", "draft")
 _READABLE = f"c.mode IN {READABLE_MODES}"
 
@@ -78,7 +78,7 @@ class Store:
                 self.db.execute("BEGIN IMMEDIATE")
                 yield
 
-    _TRIAGE_ACTIONS = "('create', 'attach', 'reply', 'clarify')"
+    _TRIAGE_ACTIONS = "('create', 'attach', 'reply', 'clarify', 'auto_reply', 'auto_clarify')"
     _VERSION_QUERIES = {
         "messages": (
             "SELECT IFNULL(MAX(id), 0), COUNT(*), IFNULL(MAX(edited_at), ''), IFNULL(MAX(retracted_at), ''),"
@@ -617,7 +617,7 @@ class Store:
             return self.db.execute("DELETE FROM task_messages WHERE task = ? AND message = ?",
                                    (task, message)).rowcount > 0
 
-    # --- 自动起草的草稿 ---
+    # --- 管家和 agent 生成的回复草稿 ---
 
     def reply_drafts(self, ids: list[int]) -> dict[int, sqlite3.Row]:
         if not ids:
@@ -689,7 +689,7 @@ class Store:
             " FROM butler_reviews r JOIN messages m ON m.id = r.message JOIN conversations c ON c.id = m.conversation"
             " LEFT JOIN tasks t ON t.id = r.task LEFT JOIN reply_drafts d ON d.message = r.message"
             " WHERE r.status = 'done' AND ((r.action IN ('attach', 'create') AND t.id IS NOT NULL)"
-            " OR r.action IN ('reply', 'clarify'))"
+            " OR r.action IN ('reply', 'clarify', 'auto_reply', 'auto_clarify'))"
             " ORDER BY r.created_at DESC, r.message DESC LIMIT ?", (limit,)).fetchall()
 
     def abandon_butler_reviews(self) -> None:
@@ -766,6 +766,19 @@ class Store:
                 (_now(), run))
 
     # --- 提醒投递 ---
+
+    def reminded_after(self, conversation_id: int, source: str, conversation: str, sent_at: str) -> bool:
+        """同一未回复段里，更早的消息若已提醒过且提醒晚于 sent_at，则旧消息滑出 3 天窗口后不再重复提醒。"""
+        rows = self.db.execute(
+            "SELECT d.created_at FROM reminder_deliveries d"
+            " JOIN messages m ON m.conversation = ? AND m.remote_id = d.remote_id"
+            " WHERE d.source = ? AND d.conversation = ? AND d.status != 'cancelled' AND m.sent_at <= ?"
+            " AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.conversation = m.conversation AND r.is_me = 1"
+            " AND r.bot = 0 AND r.retracted_at IS NULL AND r.sent_at > m.sent_at AND r.sent_at <= ?)",
+            (conversation_id, source, conversation, sent_at, sent_at),
+        ).fetchall()
+        target = datetime.fromisoformat(sent_at)
+        return any(datetime.fromisoformat(row["created_at"]) >= target for row in rows)
 
     def claim_reminder(self, message: sqlite3.Row, mode: str, at: str) -> int | None:
         key = (message["source"], message["conversation_remote_id"], message["remote_id"], mode)

@@ -45,7 +45,13 @@ export function AssistActivity({ event, onNavigate, deciding, onDecidePermission
     )
   }
   if ('message_id' in event) {
-    const label = event.action === 'reply' ? '起草了建议代答（未自动发送）' : '需求还不明确，起草了建议追问（未建任务、未自动发送）'
+    const label = event.action === 'auto_reply'
+      ? '已按「AI 回复」档直接代答'
+      : event.action === 'auto_clarify'
+        ? '需求还不明确，已按「AI 回复」档直接追问（未建任务）'
+        : event.action === 'reply'
+          ? '起草了建议代答（未自动发送）'
+          : '需求还不明确，起草了建议追问（未建任务、未自动发送）'
     return (
       <div className="space-y-1">
         <p className="text-fs12 text-stone-400">后台处理</p>

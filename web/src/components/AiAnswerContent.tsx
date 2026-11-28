@@ -25,7 +25,7 @@ function ActionCard({ action, onAct, busy, onOpenTask, onOpenConversation }: {
   const { status, receipt } = action
   const shown = STATUS[status]
   return (
-    <li className="space-y-1.5 rounded-lg bg-stone-50 px-2.5 py-2 text-fs12 dark:bg-stone-800/60">
+    <li className="space-y-1.5 border-l-2 border-stone-200 pl-2.5 text-fs12 dark:border-stone-700">
       <p className="break-words whitespace-pre-wrap text-stone-700 dark:text-stone-200">{action.summary}</p>
       {status === 'pending' && (
         onAct ? (
@@ -76,9 +76,9 @@ export function AiAnswerContent({ result, onNavigate, onAct, acting = null }: {
     },
   })
   return (
-    <div className="space-y-2">
+    <div className="min-w-0 max-w-full space-y-2">
       {answer.trim() && (
-        <div className="leading-[1.6] text-stone-800 [overflow-wrap:anywhere] dark:text-stone-200">
+        <div className="min-w-0 max-w-full leading-[1.6] text-stone-800 [overflow-wrap:anywhere] dark:text-stone-200">
           {/* 引用标记换成站内链接；没读过的编号保持原样。 */}
           <Markdown
             remarkPlugins={[remarkGfm]}

@@ -167,7 +167,7 @@ def readable(mode: str) -> bool:
 
 def require_readable(conversation) -> None:
     if not readable(conversation["mode"]):
-        raise ValueError("此会话 AI 不可读，请先在会话设置中切换到「AI 可读」或「自动起草」；未调用模型")
+        raise ValueError("此会话 AI 不可读，请先在会话设置中切换到「AI 可读」或「AI 回复」；未调用模型")
 
 
 def message_context(row) -> dict:

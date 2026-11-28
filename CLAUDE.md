@@ -30,7 +30,7 @@
 
 - 只跑和改动相关的测试，不跑全量：`uv run pytest -q tests/<相关文件>`；前端在 `web/` 下运行 `pnpm run typecheck`、`pnpm run lint`、`pnpm run test`。pnpm 不支持 `-s`。
 - 测试要精简：优先扩展已有测试，同类情况用一个测试循环覆盖。
-- 数据库结构以 `src/deck/migrations.py` 的 v30 基线为准；之后的变化只在 `STEPS` 末尾追加，不改基线和已有步骤，步骤要能重复执行。
+- 数据库结构以 `src/deck/migrations.py` 的 v1 基线为准；之后的变化只在 `STEPS` 末尾追加，不改基线和已有步骤，步骤要能重复执行。
 - 网页、`deck call` 和 MCP 共用 `src/deck/api` 里的操作注册表（`@op`）。新增接口时，在注册表里定义一次。
 - 界面改动要用 `scripts/ui-shots.sh` 截电脑和手机两种宽度核对，不能只看类型检查。新页面或新状态要补到 `web/scripts/shots.mjs`，演示数据在 `scripts/demo.py`。
 - 不写重复、臃肿的代码，也不为不会发生的情况加兜底。

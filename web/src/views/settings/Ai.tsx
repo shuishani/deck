@@ -67,7 +67,7 @@ function AiForm({ settings, onSaved }: { settings: AiSettings; onSaved: (data: {
       <fieldset disabled={busy} className="min-w-0" aria-label="AI 设置">
         <Section
           title="AI 模型"
-          description="管家和起草共用模型，不自动发送到会话。"
+          description="管家和起草共用模型；仅「AI 回复」档会话支持超时自动代答或追问。"
           action={<Pill dot tone={status.tone}>{status.label}</Pill>}
         >
           <SettingRow label="启用 AI" className="!flex-row items-center">
@@ -142,8 +142,8 @@ function Usage({ settings }: { settings: AiSettings }) {
         </span>
       </SettingRow>
       <SettingRow
-        label={`AI 可读 ${analyzed} 个会话${drafting ? `，其中自动起草 ${drafting} 个` : ''}`}
-        hint={ready ? '「AI 可读」和「自动起草」档的会话可供管家和起草读取。' : '全局 AI 未启用，会话的 AI 档位暂不生效。'}
+        label={`AI 可读 ${analyzed} 个会话${drafting ? `，其中 AI 回复 ${drafting} 个` : ''}`}
+        hint={ready ? '「AI 可读」和「AI 回复」档的会话可供管家读取；「AI 回复」档在超时未回时可直接代答或追问。' : '全局 AI 未启用，会话的 AI 档位暂不生效。'}
       >
         <a href={href({ name: 'settings', tab: 'connections' })} className="inline-flex min-h-11 items-center text-fs13 text-accent-600 hover:underline sm:min-h-8">
           调整会话

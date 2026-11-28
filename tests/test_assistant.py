@@ -106,7 +106,7 @@ def test_changes_wait_for_confirmation_and_run_once(store, config, model, data):
     assert asked_version != before_version
     pending = turn['result']['actions']
     assert [a['status'] for a in pending] == ['pending'] * 4  # 无效的那个没生成
-    assert pending[0]['summary'] == '运维：档位 仅监听 → 自动起草'
+    assert pending[0]['summary'] == '运维：档位 仅监听 → AI 回复'
     assert pending[1]['summary'] == '新建任务「跟进上传」；项目 Management-X；优先级 中'  # 按来源会话唯一关联
     assert '状态 待处理 → 进行中' in pending[2]['summary'] and pending[3]['summary'] == '标为已处理：测试群 1 条'
     # 确认前什么都没改。
@@ -139,7 +139,7 @@ def test_changes_wait_for_confirmation_and_run_once(store, config, model, data):
     # 历史只回放问答和操作结果，不回放查询结果。
     replay = model['calls'][-2]
     assert all(m['role'] != 'tool' for m in replay[:-1])
-    assert '运维：档位 仅监听 → 自动起草（已执行）' in replay[2]['content']
+    assert '运维：档位 仅监听 → AI 回复（已执行）' in replay[2]['content']
 
 
 def test_send_is_confirmed_on_the_web_and_goes_through_the_send_flow(api, store, config, model):
@@ -202,7 +202,7 @@ def test_cli_ask_is_the_same_assistant_conversation(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(ai, '_complete', complete)
     capsys.readouterr()
     assert cli.main(['ai', 'ask', '把群改成自动回复']) == 0
-    assert capsys.readouterr().out == '已生成待确认操作。\n待确认（请在网页上的管家里确认）：群：档位 AI 可读 → 自动起草\n'
+    assert capsys.readouterr().out == '已生成待确认操作。\n待确认（请在网页上的管家里确认）：群：档位 AI 可读 → AI 回复\n'
     # 接着上一轮：带上历史；--new 开始新一轮。
     assert cli.main(['ai', 'ask', '谢谢']) == 0 and len(sent[-1]) == 4
     assert cli.main(['ai', 'ask', '重新开始', '--new']) == 0 and len(sent[-1]) == 2

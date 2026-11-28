@@ -19,7 +19,7 @@ export const MARKDOWN: Components = {
   table: ({ children }) => <div className="scroll-thin my-1.5 overflow-x-auto"><table className="w-full border-collapse text-fs12">{children}</table></div>,
   th: ({ children }) => <th className="border-b border-stone-200 px-2 py-1 text-left font-medium whitespace-nowrap dark:border-stone-700">{children}</th>,
   td: ({ children }) => <td className="border-b border-stone-100 px-2 py-1 align-top dark:border-stone-800">{children}</td>,
-  a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer" className="text-accent-600 hover:underline">{children}</a>,
+  a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer" className="break-all text-accent-600 hover:underline">{children}</a>,
 }
 
 /** 消息正文和 agent 说明里的 Markdown：段内换行照原样保留，文字里的 @ 交给 mark 高亮。 */

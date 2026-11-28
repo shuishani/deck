@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Callable
 from datetime import date
 from sqlite3 import Row
@@ -18,6 +19,17 @@ _TASK_SOURCE = {"conversation_id": int, "conversation_name": str, "message_id": 
 
 
 PROJECT_BACKGROUND_LIMIT = 8000
+_UNSAFE_CMD = re.compile(r"[;&|<>`$]")
+
+
+def _agent_commands(raw: str | None) -> str:
+    lines = [line.strip() for line in (raw or "").splitlines() if line.strip()]
+    if len(lines) > 20:
+        raise ValueError("预授权命令不能超过 20 条")
+    for line in lines:
+        if len(line) > 200 or _UNSAFE_CMD.search(line):
+            raise ValueError("每条预授权命令须不超过 200 字，且不能包含管道、重定向或命令连接符")
+    return "\n".join(dict.fromkeys(lines))
 
 
 def add_project(store: Store, key: str, name: str, repo: str | None) -> None:
@@ -30,13 +42,13 @@ def add_project(store: Store, key: str, name: str, repo: str | None) -> None:
 def update_project(store: Store, key: str, data: dict) -> Row:
     if not store.project(key):
         raise LookupError("项目不存在")
-    if set(data) - {"name", "repo", "background"}:
-        raise ValueError("只允许修改项目名称、仓库和背景，项目简称保持不变")
+    if set(data) - {"name", "repo", "background", "agent_commands"}:
+        raise ValueError("只允许修改项目名称、仓库、背景和预授权命令，项目简称保持不变")
     fields = {}
     for field in data:
         value = data[field]
         if value is not None and not isinstance(value, str):
-            raise ValueError("项目名称、仓库和背景须为文本")
+            raise ValueError("项目名称、仓库、背景和预授权命令须为文本")
         value = value.strip() if value else None
         if field == "name" and (not value or len(value) > 200):
             raise ValueError("项目名称不能为空且不能超过 200 字")
@@ -44,6 +56,8 @@ def update_project(store: Store, key: str, data: dict) -> Row:
             value = value or ""
             if len(value) > PROJECT_BACKGROUND_LIMIT:
                 raise ValueError(f"项目背景不能超过 {PROJECT_BACKGROUND_LIMIT} 字")
+        if field == "agent_commands":
+            value = _agent_commands(value)
         fields[field] = value
     store.update_project(key, fields)
     store.audit("me", "project.update", key,
@@ -126,7 +140,7 @@ def conversation_changes(store: Store, data) -> dict:
     changes = {}
     if "mode" in data:
         if data["mode"] not in MODES:
-            raise ValueError("会话档位须为 off（停止监听）、listen（仅监听）、ai（AI 可读）或 draft（自动起草）")
+            raise ValueError("会话档位须为 off（停止监听）、listen（仅监听）、ai（AI 可读）或 draft（AI 回复）")
         changes["mode"] = data["mode"]
     if "rules" in data:
         changes["rules"] = rules.validate(data["rules"])
@@ -384,11 +398,9 @@ def plan_send(store: Store, config: Config, conversation: int, text: str,
 
 def send(store: Store, config: Config, adapter_for: AdapterFor, conversation: int, text: str,
          reply_to: str | None, ai: bool, handle: int | None = None,
-         attachments: list[dict] | None = None) -> dict:
+         attachments: list[dict] | None = None, *, actor: str = "me") -> dict:
     """真的发出去：记审计，把回复的那条（连同同一项需回复里更早的）标为已处理，再回读一次让它进时间线。"""
     row, plan = plan_send(store, config, conversation, text, reply_to, ai, attachments)
-    # 执行者始终是我；以 AI 身份发送记在详情里，和以后 AI 自动执行区分开。
-    actor = "me"
     target = f"{row['source']}:{row['remote_id']}"
     plan = {**plan, "ai": True} if ai else plan
     # 必须在发送前取：钉钉实时监听可能在发送命令返回前就把这条同步进库了。

@@ -143,6 +143,13 @@ def test_delivery_deduplicates_across_restart_without_copying_content(store, con
         records = _deliveries(reopened)
         assert len(records) == 1 and len(sent) == 1 and records[0]['status'] == 'sent'
         assert all('text' not in r.keys() and 'raw' not in r.keys() for r in records)
+        # 单聊连发多条：先提醒一次；3 天后更早那条滑出窗口，剩下的消息不再重复提醒。
+        dm = reopened.add_conversation(Conversation('dingtalk', 'dm-age', '单聊'), chat='direct', mode='listen', projects=['mx'])
+        reopened.add_messages(dm, [_message('dm-1', pending - timedelta(minutes=20), text='1'),
+                                   _message('dm-2', pending - timedelta(minutes=19), text='2')], {'ME'})
+        assert reminders.run_once(reopened, config, now=pending)['sent'] == 1
+        later = pending + timedelta(days=3) - timedelta(minutes=19, seconds=30)
+        assert not any(reminders.run_once(reopened, config, now=later).values())
 
 
 def test_recheck_cancels_a_handled_message_and_can_retry_after_reopening(store, config, pending, monkeypatch):

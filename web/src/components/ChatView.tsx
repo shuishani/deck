@@ -15,7 +15,7 @@ import { MessageItem } from './MessageItem'
 import { SourceBadge, StatusDot, watchLabel, watchShort } from './SourceBadge'
 import { ProjectTag } from './Tags'
 import { useToast } from './Toast'
-import { Button, ConfirmDialog } from './ui'
+import { Button, ConfirmDialog, chatScrollClass, composerFooterClass } from './ui'
 
 const GROUP_GAP_MS = 5 * 60 * 1000
 const NEAR_BOTTOM_PX = 120
@@ -281,9 +281,9 @@ export function ChatView({ conversation, chosen, onBack, focus, anchored, projec
           const el = event.currentTarget
           stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
         }}
-        className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-stone-50/60 dark:bg-stone-950"
+        className={chatScrollClass}
       >
-        <div ref={content} className="mx-auto max-w-3xl px-2 py-3 md:px-4">
+        <div ref={content} className="mx-auto w-full min-w-0 max-w-3xl px-2 py-3 md:px-4">
           {unreadButton('up')}
           {around && (
             <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-1.5 text-fs12 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
@@ -326,7 +326,7 @@ export function ChatView({ conversation, chosen, onBack, focus, anchored, projec
           {days.map((day) => (
             <section key={day.key}>
               <div className="flex justify-center py-2">
-                <span className="rounded-full bg-stone-200/60 px-3 py-0.5 text-fs12 font-medium text-stone-500 dark:bg-stone-800 dark:text-stone-400">
+                <span className="text-fs12 font-medium text-stone-500 dark:text-stone-400">
                   {day.label}
                 </span>
               </div>
@@ -392,8 +392,8 @@ export function ChatView({ conversation, chosen, onBack, focus, anchored, projec
 function PickBar({ messages, onCancel, onTask }: { messages: Message[]; onCancel: () => void; onTask: () => void }) {
   const conversationCount = new Set(messages.map((m) => m.conversation_id)).size
   return (
-    <div className="shrink-0 border-t border-stone-200 bg-white px-3 py-2.5 md:px-5 dark:border-stone-800 dark:bg-stone-950">
-      <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-xl border border-accent-500/50 bg-white px-3 py-2 dark:bg-stone-900">
+    <div className={composerFooterClass}>
+      <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-2xl bg-stone-100/90 px-3 py-2 ring-1 ring-accent-500/40 dark:bg-stone-800/80">
         <div className="min-w-0 flex-1">
           <p className="text-fs13 font-medium">
             已选 <span className="tabular-nums">{messages.length}</span> 条消息

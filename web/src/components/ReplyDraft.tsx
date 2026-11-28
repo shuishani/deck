@@ -9,7 +9,7 @@ const STATES = {
   unknown: 'AI 起草中断，结果未知；不会自动重试，可手动「AI 起草」。',
 } as const
 
-/** 自动起草档的草稿：只填进输入框，发送仍要经过预览和确认。 */
+/** 管家或 agent 生成的回复草稿：只填进输入框，发送仍要经过预览和确认。 */
 export function ReplyDraft({ message }: { message: Message }) {
   const { openReply } = useActions()
   const toast = useToast()

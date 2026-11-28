@@ -259,11 +259,11 @@ def build(home: Path, port: int) -> None:
     turn, _ = store.claim_assistant_turn("demo-assistant", "昨天有谁找我？把刘洋改成自动回复", None, False)
     store.finish_assistant_turn(turn["id"], {
         "answer": f"昨天找你的有 **1 人**：\n\n- **{cited['sender_name']}**：「{cited['text']}」[M{first_ids[0]}]，还没回复。\n\n"
-                  "刘洋的会话已生成待确认操作：改为 `自动起草`（只起草，不会自动发送）。",
+                  "刘洋的会话已生成待确认操作：改为 `AI 回复`（超时未回时管家可直接代答或追问）。",
         "references": [{"kind": "message", "id": first_ids[0]}],
         "usage": {"input_tokens": 1200, "output_tokens": 160}, "context": {"messages": 12, "tasks": 3, "limited": False},
         "actions": [{"type": "update_conversations", "status": "pending",
-                     "summary": f"{shared['name']}：档位 仅监听 → 自动起草",
+                     "summary": f"{shared['name']}：档位 仅监听 → AI 回复",
                      "args": {"ids": [shared["id"]], "data": {"mode": "draft"}}}]})
     # 挂着的消息已过保留期被清理。
     store.link_task_message(task["id"] - 3, 99999, "me")

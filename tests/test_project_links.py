@@ -1,7 +1,6 @@
 """数据库基线与升级；会话与项目是多对多关联：关联操作、范围、AI 语义与旧接口移除。"""
 import json
 import sqlite3
-from pathlib import Path
 
 import pytest
 from web_support import NOW, Adapter, _msg
@@ -17,67 +16,32 @@ from deck.sync import sync
 # --- 数据库结构 ---
 
 
-V29 = Path(__file__).parent / "fixtures" / "schema_v29.sql"
-
-
-def _shape(db) -> dict:
-    """每张表的列（名称、类型、非空、默认值、主键）、索引和外键。"""
-    tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
-    return {t: ([tuple(r)[1:] for r in db.execute(f"PRAGMA table_info({t})")],
-                sorted((r[1], r[2], r[3], tuple(c[2] for c in db.execute(f"PRAGMA index_info('{r[1]}')")))
-                       for r in db.execute(f"PRAGMA index_list({t})")),
-                sorted(tuple(r)[2:] for r in db.execute(f"PRAGMA foreign_key_list({t})"))) for t in sorted(tables)}
-
-
-def test_v29_upgrades_to_the_clean_baseline_and_keeps_data(tmp_path):
-    db = sqlite3.connect(tmp_path / "old.db")
-    db.executescript(V29.read_text())
-    db.executescript("""
-        INSERT INTO projects (key, name, created_at) VALUES ('a', 'A', 't');
-        INSERT INTO conversations (source, remote_id, name, added_at, mode) VALUES ('dingtalk', 'g1', '群一', 't', 'draft');
-        INSERT INTO project_conversations VALUES ('a', 1);
-        INSERT INTO messages (conversation, remote_id, sender_id, sender_name, is_me, text, sent_at, raw)
-            VALUES (1, 'm', 'u', 'U', 0, '你好', '2026-11-16T00:00:00+00:00', '{}');
-        INSERT INTO assistant_turns (scope, request_id, new_round, question, inputs, status, created_at)
-            VALUES ('global', 'r', 1, '昨天有谁找我？', '[]', 'done', 't');
-        INSERT INTO ai_calls (month, project, input_tokens, output_tokens, status, at) VALUES ('2026-11', 'a', 3, 4, 'done', 't');
-        INSERT INTO settings VALUES ('removed_direct', '{}'), ('migrated:reply_to', '1'), ('notify', '{"enabled": true}');
-    """)
-    db.commit()
-    db.close()
-    fresh, old = Store(tmp_path / "fresh.db"), Store(tmp_path / "old.db")
-    assert _shape(old.db) == _shape(fresh.db)
-    assert migrations.version(old.db) == migrations.version(fresh.db) == migrations.BASELINE + len(migrations.STEPS)
-    # 数据保留，只去掉不再用的列、旧迁移标记和设置。
-    assert [(r["name"], r["mode"]) for r in old.conversations("a")] == [("群一", "draft")]
-    assert old.timeline(conversation=1)[0]["text"] == "你好"
-    assert [r["question"] for r in old.assistant_turns()] == ["昨天有谁找我？"]
-    assert ai.settings(old)["usage"]["total_tokens"] == 7
-    assert [r[0] for r in old.db.execute("SELECT key FROM settings")] == ["notify"]
-    # 清理步骤可重复执行；外键仍开启，移除会话照常级联。
-    with old.transaction():
-        migrations._from_v29(old.db)
-    assert _shape(old.db) == _shape(fresh.db)
-    assert old.db.execute("PRAGMA foreign_keys").fetchone()[0] == 1 and old.remove_conversation(1)
-    assert old.db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
-    old.close()
+def test_fresh_database_uses_v1_baseline_and_enforces_foreign_keys(tmp_path):
+    fresh = Store(tmp_path / "fresh.db")
+    assert migrations.version(fresh.db) == migrations.BASELINE + len(migrations.STEPS) == 1
+    assert fresh.db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    migrations.ensure(fresh.db)
+    assert migrations.version(fresh.db) == 1
+    conv = fresh.add_conversation(Conversation("channel", "g1", "群一"))
+    fresh.add_messages(conv, [Message("channel", "m1", "g1", "u", "U", "你好", NOW)], {"me"})
+    assert fresh.remove_conversation(conv)
+    assert fresh.db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
     fresh.close()
 
 
-def test_databases_older_than_v29_are_refused_untouched(tmp_path):
-    for version in (0, 12, 28):
-        path = tmp_path / f"v{version}.db"
-        db = sqlite3.connect(path)
-        db.execute("CREATE TABLE conversations (id INTEGER PRIMARY KEY)")
-        db.execute(f"PRAGMA user_version = {version}")
-        db.commit()
-        db.close()
-        with pytest.raises(RuntimeError, match="v29"):
-            Store(path)
-        db = sqlite3.connect(path)
-        assert migrations.version(db) == version
-        assert [r[0] for r in db.execute("SELECT name FROM sqlite_master")] == ["conversations"]
-        db.close()
+def test_unversioned_nonempty_database_is_refused_untouched(tmp_path):
+    path = tmp_path / "v0.db"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE conversations (id INTEGER PRIMARY KEY)")
+    db.execute("PRAGMA user_version = 0")
+    db.commit()
+    db.close()
+    with pytest.raises(RuntimeError, match="v1"):
+        Store(path)
+    db = sqlite3.connect(path)
+    assert migrations.version(db) == 0
+    assert [r[0] for r in db.execute("SELECT name FROM sqlite_master")] == ["conversations"]
+    db.close()
 
 
 # --- 关联存储与范围 ---

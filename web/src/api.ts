@@ -119,7 +119,7 @@ export interface Message {
   ai: boolean
   /** 由这条消息转成的任务；附件、搜索等接口可能不带 */
   tasks?: { id: number; title: string; status: TaskStatus }[]
-  /** 自动起草档自动起草的草稿：仅需回复且会话仍在 自动起草档时给出；unknown 为起草中断、结果未知 */
+  /** 管家或 agent 生成的回复草稿：默认仅需回复且会话 AI 可读时给出；unknown 为起草中断、结果未知 */
   reply_draft?: { status: 'running' | 'done' | 'failed' | 'unknown'; text: string | null; error: string | null } | null
 }
 
@@ -155,6 +155,7 @@ export interface Project {
   name: string
   repo: string | null
   background: string
+  agent_commands: string
 }
 
 export interface Conversation {
@@ -171,7 +172,7 @@ export interface Conversation {
   chat: 'group' | 'direct'
 }
 
-/** 四档，每档包含上一档：off 停止监听、listen 仅监听、ai AI 可读、draft 自动起草（确认后发送） */
+/** 四档，每档包含上一档：off 停止监听、listen 仅监听、ai AI 可读、draft AI 回复（超时未回可直接代答或追问） */
 export type ConversationMode = 'off' | 'listen' | 'ai' | 'draft'
 /** 会话设置一次保存，只改传入的项。 */
 /** 一个或多个会话一次保存，只改传入的项；link / unlink 加上或去掉关联项目。 */
@@ -384,7 +385,7 @@ export interface AssistantTurn {
 /** 管家在后台做的事：建或挂任务、交给 agent 的运行；at 为发生（或跑完）的时间。 */
 export type AssistantActivity =
   | { at: string; kind: 'butler'; action: 'create' | 'attach'; task_id: number; title: string; conversation: string; reason: string | null }
-  | { at: string; kind: 'butler'; action: 'reply' | 'clarify'; message_id: number; conversation_id: number; conversation: string; draft: string | null; reason: string | null }
+  | { at: string; kind: 'butler'; action: 'reply' | 'clarify' | 'auto_reply' | 'auto_clarify'; message_id: number; conversation_id: number; conversation: string; draft: string | null; reason: string | null }
   | { at: string; kind: 'agent'; task_id: number; title: string; status: AgentRun['status']; branch: string | null; commits: number | null; by: 'me' | 'ai'; headline: string | null; error: string | null }
   | { at: string; kind: 'permission'; id: number; task_id: number; title: string; tool: string; summary: string; status: 'pending' | 'allowed' | 'denied' | 'expired' }
 

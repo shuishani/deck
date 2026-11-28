@@ -13,7 +13,7 @@ export function ProjectSettings({ projectKey }: { projectKey: string }) {
   return <ProjectPage projectKey={projectKey} settings>{(project) => <ProjectForm project={project} />}</ProjectPage>
 }
 
-type Fields = Pick<Project, 'name' | 'repo' | 'background'>
+type Fields = Pick<Project, 'name' | 'repo' | 'background' | 'agent_commands'>
 
 function ProjectForm({ project }: { project: Project }) {
   const { bump } = useActions()
@@ -52,8 +52,17 @@ function ProjectForm({ project }: { project: Project }) {
           <SettingRow label="简称" hint="创建后不可修改。"><span className="font-mono text-fs13 text-stone-500">{project.key}</span></SettingRow>
           <div className="space-y-4 px-4 py-4">
             <Field label="项目名称"><input value={draft.name} onChange={(e) => set({ name: e.target.value })} className={inputClass} /></Field>
-            <Field label="代码仓库" hint="本机路径。AI 读取代码需另行授权。">
+            <Field label="代码仓库" hint="本机路径。交给 agent 时会在这个仓库里建独立 worktree。">
               <input value={draft.repo ?? ''} onChange={(e) => set({ repo: e.target.value })} placeholder="/Users/you/project/repo" className={`${inputClass} font-mono`} />
+            </Field>
+            <Field label="agent 预授权命令" hint="每行一条命令前缀（如测试、类型检查）；agent 运行这些命令无需弹窗确认，留空则每次运行非 git 命令都会向你请示。">
+              <textarea
+                rows={3}
+                value={draft.agent_commands}
+                onChange={(e) => set({ agent_commands: e.target.value })}
+                placeholder={'uv run pytest\npnpm run typecheck'}
+                className={`${inputClass} font-mono`}
+              />
             </Field>
           </div>
         </Section>

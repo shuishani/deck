@@ -7,7 +7,8 @@ from ..store import Store, digest
 
 
 def project(row) -> dict:
-    return {"key": row["key"], "name": row["name"], "repo": row["repo"], "background": row["background"]}
+    return {"key": row["key"], "name": row["name"], "repo": row["repo"], "background": row["background"],
+            "agent_commands": row["agent_commands"]}
 
 
 def conversation(ctx, row, paused: set[str]) -> dict:

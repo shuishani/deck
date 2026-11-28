@@ -1,13 +1,15 @@
 import clsx from 'clsx'
-import { Sparkles, X } from 'lucide-react'
+import { ChevronLeft, Sparkles, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { AssistThread } from './AssistThread'
+import { useBackToClose } from './ui'
 
 const examples = ['昨天有谁找我？', '还有哪些需回复没处理？', '本周哪些任务快到期或已逾期？', '哪些会话还不是 AI 可读？']
 
 /** 管家：只有一个持续对话，记录在服务端，跨设备共用。抽屉首次打开后一直保留，关闭再打开不丢输入。 */
 export function AskAiDrawer({ open, onClose, draft }: { open: boolean; onClose: () => void; draft?: { text: string; at: number } }) {
   const aside = useRef<HTMLElement>(null)
+  useBackToClose(open, onClose)
 
   useEffect(() => {
     if (!open) return
@@ -33,12 +35,15 @@ export function AskAiDrawer({ open, onClose, draft }: { open: boolean; onClose: 
           open ? 'visible translate-x-0 shadow-2xl' : 'invisible translate-x-full shadow-none',
         )}
       >
-        <header className="flex h-14 items-center gap-2 border-b border-stone-100 px-4 dark:border-stone-800">
+        <header className="flex h-14 items-center gap-2 border-b border-stone-100 px-3 md:px-4 dark:border-stone-800">
+          <button onClick={onClose} className="-ml-1 rounded-md p-1 text-stone-500 md:hidden" aria-label="关闭">
+            <ChevronLeft className="size-5" />
+          </button>
           <span className="flex size-7 items-center justify-center rounded-lg bg-stone-100 text-stone-700 dark:bg-stone-800 dark:text-stone-200">
             <Sparkles className="size-4" />
           </span>
           <h2 className="flex-1 font-semibold">管家</h2>
-          <button onClick={onClose} className="rounded-md p-1 text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800" aria-label="关闭">
+          <button onClick={onClose} className="rounded-md p-1 text-stone-400 hover:bg-stone-100 max-md:hidden dark:hover:bg-stone-800" aria-label="关闭">
             <X className="size-4" />
           </button>
         </header>

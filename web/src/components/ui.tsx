@@ -28,6 +28,55 @@ export function Button({
   )
 }
 
+let nextLayerId = 0
+let pendingBack: number | null = null
+const layerStack: number[] = []
+
+/** 浮层打开时压入一层历史状态，手机左滑返回或系统返回键只关闭最顶层浮层，不退出页面。 */
+export function useBackToClose(open: boolean, onClose: () => void) {
+  const closeRef = useRef(onClose)
+  useEffect(() => {
+    closeRef.current = onClose
+  })
+
+  useEffect(() => {
+    if (!open) return
+    const id = ++nextLayerId
+    layerStack.push(id)
+    const base = window.history.state && typeof window.history.state === 'object' ? window.history.state : {}
+    // 若上一层浮层刚在同一次提交里卸载（如 Suspense 占位替换为正式抽屉），直接复用其历史项，避免异步 history.back 误关新层。
+    if (pendingBack !== null && window.history.state?.__deckLayer === pendingBack) {
+      pendingBack = null
+      window.history.replaceState({ ...base, __deckLayer: id }, '', window.location.href)
+    } else {
+      window.history.pushState({ ...base, __deckLayer: id }, '', window.location.href)
+    }
+    let closedByPop = false
+
+    const onPop = () => {
+      if (layerStack.at(-1) !== id) return
+      if (window.history.state?.__deckLayer === id) return
+      closedByPop = true
+      closeRef.current()
+    }
+    window.addEventListener('popstate', onPop)
+    return () => {
+      window.removeEventListener('popstate', onPop)
+      const idx = layerStack.lastIndexOf(id)
+      if (idx !== -1) layerStack.splice(idx, 1)
+      if (!closedByPop && window.history.state?.__deckLayer === id) {
+        pendingBack = id
+        queueMicrotask(() => {
+          if (pendingBack === id && window.history.state?.__deckLayer === id) {
+            pendingBack = null
+            window.history.back()
+          }
+        })
+      }
+    }
+  }, [open])
+}
+
 export function Dialog({
   open,
   title,
@@ -44,6 +93,7 @@ export function Dialog({
   width?: string
 }) {
   const titleId = useId()
+  useBackToClose(open, onClose)
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
@@ -100,23 +150,33 @@ export function sendsOnEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
   return event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !TOUCH
 }
 
-/** 聊天气泡，消息页和管家共用：mine 为自己发的；first 为连续几条里的第一条，带小尖角。 */
+/** 聊天气泡、滚动容器与底部输入区，消息页和管家共用一套；亮色底与微信内置浏览器底栏 #ededed 保持一致。 */
+export const chatBgClass = 'bg-[#ededed] dark:bg-stone-950'
 export function bubbleClass(mine: boolean, first = true) {
   return clsx(
-    'min-w-0 rounded-2xl px-3 py-2',
+    'min-w-0 max-w-full overflow-hidden rounded-2xl px-3 py-2 [overflow-wrap:anywhere]',
     mine
       ? clsx('bg-accent-100 dark:bg-accent-700/30', first && 'rounded-tr-md')
-      : clsx('border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900', first && 'rounded-tl-md'),
+      : clsx('bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border dark:border-stone-800 dark:bg-stone-900 dark:shadow-none', first && 'rounded-tl-md'),
   )
 }
 export const BUBBLE_WIDTH = 'max-w-[min(40rem,82%)]'
+export function chatColumnClass(mine: boolean) {
+  return clsx('relative flex min-w-0 flex-col', BUBBLE_WIDTH, mine ? 'items-end' : 'items-start')
+}
+export const chatScrollClass = clsx('scroll-thin min-h-0 flex-1 overflow-x-hidden overflow-y-auto', chatBgClass)
 
-/** 发消息、问管家共用的输入框外框、输入区和发送按钮。 */
+/** 发消息、问管家共用的底部输入栏外壳、白底输入槽和发送按钮。 */
+export const composerFooterClass = clsx(
+  'shrink-0 px-3 pt-1.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] md:px-4',
+  chatBgClass,
+)
 export const composerBoxClass =
-  'rounded-xl border border-stone-200 bg-white focus-within:border-accent-500 focus-within:ring-2 focus-within:ring-accent-500/15 dark:border-stone-700 dark:bg-stone-900'
-export const composerInputClass = 'block w-full resize-none bg-transparent text-fs14 leading-[1.6] outline-none placeholder:text-stone-400'
+  'rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.05)] transition-shadow focus-within:shadow-[0_2px_8px_rgba(0,0,0,0.08)] dark:bg-stone-900 dark:shadow-none dark:ring-1 dark:ring-stone-800'
+export const composerInputClass = 'block w-full resize-none bg-transparent px-3 pt-2.5 text-fs14 leading-[1.6] outline-none placeholder:text-stone-400 md:min-h-[3.6rem]'
+export const composerActionsClass = 'flex items-center justify-between gap-2 px-2 py-1 md:py-2'
 export const sendButtonClass =
-  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-accent-600 px-3 text-fs12 font-medium text-white hover:bg-accent-700 disabled:opacity-40'
+  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-accent-600 px-3 text-fs12 font-medium text-white hover:bg-accent-700 disabled:opacity-40'
 
 export const inputClass =
   'w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-fs14 outline-none placeholder:text-stone-400 focus:border-accent-500 focus:ring-2 focus:ring-accent-500/20 dark:border-stone-700 dark:bg-stone-950'

@@ -12,7 +12,7 @@ from .adapters import SOURCES
 from .adapters import adapter_for as default_adapter_for
 from .config import Config, current
 from .background import Worker
-from . import agents, butler, reminders, replies
+from . import agents, butler, reminders
 from .store import Store
 from .sync import refresh_chats, sync
 
@@ -54,8 +54,7 @@ class Watcher:
         self._thread: threading.Thread | None = None
         self._lock: int | None = None
         self._reminders = Worker(config, reminders.run_once, "reminder")
-        self._workers = [self._reminders, Worker(config, replies.Drafter(), "draft"),
-                         Worker(config, butler.Butler(), "butler"), Worker(config, agents.Checker(), "agent"),
+        self._workers = [self._reminders, Worker(config, butler.Butler(), "butler"), Worker(config, agents.Checker(), "agent"),
                          # 管家群里你发的话要尽快回，单独一个短间隔的检查。
                          Worker(config, butler.chat_once, "butler-chat", interval=5)]
 

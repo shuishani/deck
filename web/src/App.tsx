@@ -140,8 +140,8 @@ export default function App() {
     <DeckProvider actions={actions} data={data} ui={ui}>
       <div className="flex h-dvh">
         <Sidebar route={route} />
-        {/* 手机上打开会话时让出底栏，输入区贴底。 */}
-        <main className="flex min-w-0 flex-1 flex-col max-md:pb-[calc(64px+env(safe-area-inset-bottom))] max-md:[body:has([data-conversation])_&]:pb-[env(safe-area-inset-bottom)]">
+        {/* 手机上打开会话时让出底栏，底部安全区由输入栏统一处理。 */}
+        <main className="flex min-w-0 flex-1 flex-col max-md:pb-[calc(64px+env(safe-area-inset-bottom))] max-md:[body:has([data-conversation])_&]:pb-0">
           {connection !== 'online' && (
             <div role="status" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-fs12 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
               <span>{connection === 'connecting' ? '正在连接 deck…' : '网络暂时中断，正在自动重连；登录和未发送内容会保留'}</span>

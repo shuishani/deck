@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { Download, FileText, ImageOff, Loader2, Pause, Play, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { mediaUrl, type Attachment } from '../api'
+import { useBackToClose } from './ui'
 
 export function Attachments({ message, items, mine }: { message: number; items: Attachment[]; mine?: boolean }) {
   if (!items.length) return null
@@ -59,6 +60,7 @@ function ImageAttachment({ item, url }: { item: Attachment; url: string }) {
 }
 
 function Lightbox({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
+  useBackToClose(true, onClose)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)

@@ -9,7 +9,7 @@ import { AssistActivity } from './AssistActivity'
 import { ErrorBar, InlineError } from './Feedback'
 import { Avatar } from './Avatar'
 import { MessageText, MessageTime } from './MessageItem'
-import { BUBBLE_WIDTH, Button, TOUCH, bubbleClass, composerBoxClass, composerInputClass, sendButtonClass, sendsOnEnter } from './ui'
+import { Button, TOUCH, bubbleClass, chatColumnClass, chatScrollClass, composerActionsClass, composerBoxClass, composerFooterClass, composerInputClass, sendButtonClass, sendsOnEnter } from './ui'
 
 /** 供空状态的示例问题使用：直接提交一个问题。 */
 interface AssistContext {
@@ -176,7 +176,7 @@ export function AssistThread({ onNavigate, draft, empty }: {
 
   return (
     <>
-      <div ref={list} className="scroll-thin min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+      <div ref={list} className={clsx(chatScrollClass, 'space-y-3 p-4')}>
         <div className="flex items-start justify-between gap-2">
           <p className="text-fs12 text-stone-500 dark:text-stone-400">只读 AI 可读会话的内容；修改和发送都要你确认后才执行。</p>
           <Button size="sm" variant="ghost" onClick={() => void refresh()} disabled={pending !== null}>刷新记录</Button>
@@ -218,7 +218,7 @@ export function AssistThread({ onNavigate, draft, empty }: {
           </ol>
         )}
       </div>
-      <div className="space-y-2 border-t border-stone-200 px-3 py-2.5 dark:border-stone-800">
+      <div className={clsx(composerFooterClass, 'space-y-2')}>
         {askingRound && (
           <div className="rounded-lg bg-amber-50 px-3 py-2 text-fs12 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
             <p>
@@ -251,7 +251,7 @@ export function AssistThread({ onNavigate, draft, empty }: {
             </div>
           </div>
         )}
-        <div className={clsx(composerBoxClass, 'flex items-end gap-2 py-1.5 pr-1.5 pl-3')}>
+        <div className={composerBoxClass}>
           <textarea
             ref={input}
             value={text}
@@ -267,17 +267,20 @@ export function AssistThread({ onNavigate, draft, empty }: {
             disabled={pending !== null}
             aria-label="向管家提问"
             placeholder={TOUCH ? '问管家' : '问管家（Enter 发送，Shift + Enter 换行）'}
-            className={clsx(composerInputClass, 'flex-1 py-0.5')}
+            className={composerInputClass}
           />
-          <button
-            type="button"
-            onClick={() => void submit()}
-            disabled={!canSend}
-            className={sendButtonClass}
-          >
-            {pending === 'ask' ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
-            {restart ? '新一轮提问' : '提问'}
-          </button>
+          <div className={composerActionsClass}>
+            <span />
+            <button
+              type="button"
+              onClick={() => void submit()}
+              disabled={!canSend}
+              className={sendButtonClass}
+            >
+              {pending === 'ask' ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
+              {restart ? '新一轮提问' : '提问'}
+            </button>
+          </div>
         </div>
         <InlineError message={error} />
       </div>
@@ -309,10 +312,10 @@ function Bubble({ mine = false, at, via, children }: { mine?: boolean; at?: stri
   return (
     <div className={clsx('flex gap-2.5', mine && 'flex-row-reverse')}>
       {!mine && <Avatar name="管家" />}
-      <div className={clsx('flex min-w-0 flex-col', BUBBLE_WIDTH, mine ? 'items-end' : 'items-start')}>
+      <div className={chatColumnClass(mine)}>
         <div className={bubbleClass(mine)}>{children}</div>
         {at && (
-          <div className="mt-0.5 flex gap-1.5 px-1 text-fs12 leading-5 text-stone-400">
+          <div className="mt-0.5 flex gap-1.5 px-1 text-fs12 leading-5 text-stone-500 dark:text-stone-400">
             {via && <span>来自{via}</span>}
             <MessageTime at={at} withDate />
           </div>

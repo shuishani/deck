@@ -13,7 +13,7 @@ import { MULTI_PROJECT_PAGES } from './multi-project-shots.mjs'
 const ASSISTANT = /\/api\/assistant$/
 const ACTIONS = /\/api\/assistant\/actions$/
 const PENDING = [
-  { type: 'update_conversations', summary: '刘洋：档位 仅监听 → 自动起草', status: 'pending' },
+  { type: 'update_conversations', summary: '刘洋：档位 仅监听 → AI 回复', status: 'pending' },
   { type: 'send_message', summary: '发到「测试群」：收到，马上看', status: 'pending' },
 ]
 const assistantTurn = (id, patch = {}) => ({
@@ -604,7 +604,7 @@ const PAGES = [
     assert.equal(await modes.getByRole('radio', { name: 'AI 可读', exact: true }).getAttribute('aria-checked'), 'true')
     await modes.getByRole('radio', { name: '仅监听', exact: true }).click()
     await page.getByText('接收消息并提醒，AI 不读取。', { exact: true }).waitFor()
-    await modes.getByRole('radio', { name: '自动起草', exact: true }).click()
+    await modes.getByRole('radio', { name: 'AI 回复', exact: true }).click()
     await page.getByText('确认后才发送', { exact: false }).waitFor()
   } },
   { name: 'messages-reply-draft', hash: '#/messages', act: async (page) => {
@@ -623,7 +623,7 @@ const PAGES = [
     await drawer.getByText('你确认后才执行', { exact: false }).waitFor()
     await drawer.getByRole('button', { name: '昨天有谁找我？', exact: true }).click()
     const cards = drawer.getByRole('list', { name: '待确认操作' })
-    await cards.getByText('刘洋：档位 仅监听 → 自动起草', { exact: true }).waitFor()
+    await cards.getByText('刘洋：档位 仅监听 → AI 回复', { exact: true }).waitFor()
     assert.deepEqual(state.posts[0], { question: '昨天有谁找我？', request_id: state.posts[0].request_id, after: null })
     // 确认才执行；执行后刷新数据。
     const refreshed = page.waitForResponse((r) => r.url().endsWith('/api/overview') && r.request().method() === 'GET')
@@ -676,7 +676,7 @@ const PAGES = [
     // 演示库里的一轮：待确认操作只列出来，不点确认。
     const drawer = await openAssistant(page)
     const cards = drawer.getByRole('list', { name: '待确认操作' })
-    await cards.getByText('刘洋：档位 仅监听 → 自动起草', { exact: true }).waitFor()
+    await cards.getByText('刘洋：档位 仅监听 → AI 回复', { exact: true }).waitFor()
     assert.equal(await cards.getByRole('button', { name: '确认执行', exact: true }).isVisible(), true)
     // 后台建的任务和 agent 的结果也在同一个对话里，能直接打开任务。
     await drawer.getByText('用户反馈登录页白屏，属于需要排查的故障。', { exact: true }).waitFor()

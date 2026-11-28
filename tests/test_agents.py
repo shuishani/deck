@@ -85,6 +85,14 @@ def test_runs_in_its_own_worktree_and_hands_back_for_review(store, config, setup
     rerun_args = (folder / 'args.txt').read_text()
     assert '--resume\ns-1' in rerun_args and '只在某些浏览器复现' in rerun_args and rerun['commits'] == 0
     assert setup['announced'][-1][0] == 'deck · agent 评估完成' and '未改代码（只读评估）' in setup['announced'][-1][1]
+    assert f'让任务 #{setup["task"]} 按' in setup['announced'][-1][1]
+    # 项目配置预授权验证命令：校验拒绝管道/连接符，合法命令写入 --allowedTools 与提示词。
+    with pytest.raises(ValueError, match='管道'):
+        actions.update_project(store, 'app', {'agent_commands': 'pytest && rm -rf /'})
+    actions.update_project(store, 'app', {'agent_commands': 'uv run pytest\npnpm test\n'})
+    assert store.project('app')['agent_commands'] == 'uv run pytest\npnpm test'
+    assert 'Bash(uv run pytest:*)' in agents._allowed_tools(store.project('app'))
+    assert 'uv run pytest' in agents._prompt(store, store.task(setup['task']), store.project('app'), 'deck/task-1')
     assert subprocess.run(['git', '-C', str(setup['repo']), 'worktree', 'list'], capture_output=True, text=True).stdout.count('\n') == 2
     # 查看 diff（含提交和补丁），清理 worktree 后分支仍保留、仍可看 diff。
     shown = agents.diff(store, setup['task'])

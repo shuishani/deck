@@ -37,7 +37,9 @@ def run_once(store: Store, config: Config, *, now: datetime | None = None,
         send = notify.deliver
     for planned in due(store, config, now or datetime.now(timezone.utc)):
         row = planned.first.message
-        at = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+        if store.reminded_after(row["conversation"], row["source"], row["conversation_remote_id"], planned.latest.message["sent_at"]):
+            continue
+        at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
         id = store.claim_reminder(row, "delivery", at)
         if id is None:
             continue

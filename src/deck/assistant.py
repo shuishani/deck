@@ -15,7 +15,7 @@ RESULT_LIMIT = 30000
 REQUEST_LIMIT = 300000
 # 对话里显示的后台记录条数。
 ACTIVITY_LIMIT = 30
-UNREADABLE = "该会话 AI 不可读，读不到消息内容；需要时请用户在会话设置里改为「AI 可读」或「自动起草」"
+UNREADABLE = "该会话 AI 不可读，读不到消息内容；需要时请用户在会话设置里改为「AI 可读」或「AI 回复」"
 ACTION_STATUS = {"pending": "待确认", "running": "执行中", "done": "已执行", "failed": "执行失败",
                  "unknown": "结果未知", "cancelled": "已取消"}
 WEEKDAYS = "一二三四五六日"
@@ -29,7 +29,7 @@ SYSTEM = ("你是 deck 管家，帮用户了解会话消息、需回复和任务
           "系统会自动展示待确认操作清单和确认方式，你只需回答问题或简短说明原因，不要复述操作明细或确认提示；若只是按要求生成操作，简短回应即可。"
           "只在用户明确要求时提出修改或发送，不顺手多做。"
           "任务属于哪个项目不确定（包括会话关联了多个项目），或用户提到的会话、任务等对象有多个候选、指代不明确时，先列出候选问用户，不要猜或替用户选。"
-          "会话档位 off/listen/ai/draft 即 停止监听/仅监听/AI 可读/自动起草；用户说「自动回复」指自动起草，deck 只起草、不会自动发送。"
+          "会话档位 off/listen/ai/draft 即 停止监听/仅监听/AI 可读/AI 回复；AI 回复档（draft）下后台管家超时未回时可直接代答或追问。"
           "引用消息用 [M编号]，任务用 [T编号]，只引用工具返回过的编号。回答简洁，先给结论。")
 
 
@@ -100,7 +100,7 @@ def activity(store: Store, limit: int = ACTIVITY_LIMIT) -> list[dict]:
     titles = {row["id"]: row["title"] for row in store.tasks()}
     events = []
     for row in reversed(store.butler_actions(limit)):
-        if row["action"] in ("reply", "clarify"):
+        if row["action"] in ("reply", "clarify", "auto_reply", "auto_clarify"):
             events.append({"kind": "butler", "at": row["created_at"], "action": row["action"],
                            "message_id": row["message_id"], "conversation_id": row["conversation_id"],
                            "conversation": row["conversation"], "draft": row["draft"], "reason": row["reason"]})

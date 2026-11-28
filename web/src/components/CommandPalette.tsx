@@ -6,6 +6,7 @@ import { shortTime } from '../format'
 import { href, type Route } from '../router'
 import { projectNamesOf, useData } from '../state'
 import { SourceBadge } from './SourceBadge'
+import { useBackToClose } from './ui'
 
 interface Item {
   id: string
@@ -146,6 +147,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     return result
   }, [query, overview, conversations, hits])
 
+  useBackToClose(open, onClose)
   useEffect(() => setIndex(0), [query])
 
   if (!open) return null

@@ -12,7 +12,7 @@ import { Avatar } from './Avatar'
 import { SourceBadge } from './SourceBadge'
 import { useCopy } from './Copy'
 import { ReplyDraft } from './ReplyDraft'
-import { BUBBLE_WIDTH, TOUCH, bubbleClass, menuItemClass, menuPanelClass } from './ui'
+import { TOUCH, bubbleClass, chatColumnClass, menuItemClass, menuPanelClass, useBackToClose } from './ui'
 
 // 触屏上没有右键：点消息从底部弹出操作面板。
 
@@ -103,7 +103,7 @@ export const MessageItem = forwardRef<
       }}
       aria-selected={picking ? !!picked : undefined}
       className={clsx(
-        'relative flex gap-2.5 rounded-xl px-3 transition-colors',
+        'relative flex min-w-0 max-w-full gap-2.5 rounded-xl px-3 transition-colors',
         picking && 'cursor-pointer pl-10 hover:bg-stone-100/70 dark:hover:bg-stone-900',
         picked && '!bg-accent-50 dark:!bg-accent-500/10',
         compact || mine ? 'py-0.5' : 'pt-2 pb-0.5',
@@ -128,7 +128,7 @@ export const MessageItem = forwardRef<
         </button>
       )}
       {mine ? null : compact ? <span className="w-8 shrink-0" /> : <Avatar name={message.sender_name} />}
-      <div className={clsx('relative flex min-w-0 flex-col', variant === 'chat' ? BUBBLE_WIDTH : 'flex-1', mine ? 'items-end' : variant === 'chat' && 'items-start')}>
+      <div className={variant === 'chat' ? chatColumnClass(mine) : 'relative flex min-w-0 flex-1 flex-col'}>
         {!compact && !mine && (
           <header className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 leading-5">
             <span className="text-fs13 font-semibold">{message.is_me ? '我' : message.sender_name || '未知'}</span>
@@ -174,7 +174,7 @@ export const MessageItem = forwardRef<
 
 function Meta({ message, time }: { message: Message; time?: boolean }) {
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 text-fs12 leading-5 text-stone-400 tabular-nums">
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 text-fs12 leading-5 text-stone-500 tabular-nums dark:text-stone-400">
       {time && <MessageTime at={message.sent_at} />}
       {message.edited && <span>已编辑</span>}
       {message.ai && (
@@ -189,7 +189,7 @@ function Meta({ message, time }: { message: Message; time?: boolean }) {
 
 /** 消息时间；没有按天分组的地方（如管家）用 withDate 带上日期。 */
 export function MessageTime({ at, withDate }: { at: string; withDate?: boolean }) {
-  return <time title={fullTime(at)} className="text-fs12 leading-5 text-stone-400 tabular-nums">{withDate ? shortTime(at) : clock(at)}</time>
+  return <time title={fullTime(at)} className="text-fs12 leading-5 text-stone-500 tabular-nums dark:text-stone-400">{withDate ? shortTime(at) : clock(at)}</time>
 }
 
 function QuoteBlock({ quote, mine, onJump }: { quote: Quote; mine: boolean; onJump?: (id: number) => void }) {
@@ -259,6 +259,7 @@ type Point = { x: number; y: number }
 /** 消息操作：电脑上是鼠标处的右键菜单，触屏上从底部弹出。 */
 function ActionPanel({ message, items, at, onClose }: { message: Message; items: ActionItem[]; at: Point | null; onClose: () => void }) {
   const list = useRef<HTMLUListElement>(null)
+  useBackToClose(!at, onClose)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
@@ -352,13 +353,13 @@ export function MessageText({ text }: { text: string }) {
     if (el && !expanded) setOverflowing(el.scrollHeight > el.clientHeight + 2)
   }, [text, expanded])
 
-  const plain = <p className="whitespace-pre-wrap">{highlightMentions(text)}</p>
+  const plain = <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{highlightMentions(text)}</p>
   return (
-    <div>
+    <div className="min-w-0 max-w-full">
       <div
         ref={ref}
         className={clsx(
-          'leading-[1.6] text-stone-800 [overflow-wrap:anywhere] dark:text-stone-200',
+          'min-w-0 max-w-full leading-[1.6] text-stone-800 break-words [overflow-wrap:anywhere] dark:text-stone-200',
           !expanded && 'line-clamp-6',
         )}
       >

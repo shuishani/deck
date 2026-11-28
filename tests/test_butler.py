@@ -76,6 +76,7 @@ def test_creates_a_task_dispatches_code_work_and_attaches_follow_ups(store, conf
     assert (task['title'], task['project'], task['priority'], task['created_by']) == ('登录页白屏', 'mx', 'high', 'ai')
     assert store.task_message_ids(task['id']) == [first] and model['started'] == [(task['id'], 'ai', None)]
     assert model['announced'][0][0] == 'task' and 'deck/task-' in model['announced'][0][1]
+    assert '正在排查' in store.reply_drafts([first])[first]['text']
     # 模拟已有一次完成的 agent 运行：后续消息挂到任务时自动唤醒原 agent 并带上补充消息。
     run_id = store.add_agent_run(task['id'], 'ai')
     store.finish_agent_run(run_id, 'done', commits=1, summary='已修复')
@@ -132,16 +133,63 @@ def test_reply_and_clarify_draft_without_auto_sending(store, config, model):
     assert [(e['action'], e['message_id']) for e in activity] == [('reply', first), ('clarify', second)]
 
 
-def test_a_task_without_a_unique_project_is_created_but_not_dispatched(store, config, model, monkeypatch):
+def test_a_task_without_a_unique_project_is_created_with_suggestion_and_not_dispatched(store, config, model):
     store.set_setting('notify', {'wait': {'work': 0, 'off': 0}})
     actions.add_project(store, 'ops', '运维', None)
     conversation = store.add_conversation(Conversation('dingtalk', 'both', '两个项目'), chat='direct', projects=['mx', 'ops'])
-    _ask(store, conversation, 'm', 30)
-
-    def refuse(_store, _config, task_id, actor):
-        raise ValueError('任务所属项目没有填写本地仓库路径，不能交给 agent')
-    monkeypatch.setattr('deck.agents.start', refuse)
-    model['replies'] = [json.dumps({'action': 'create', 'title': '导出失败', 'needs_code': True})]
+    _ask(store, conversation, 'm1', 30, '导出报表报错')
+    model['replies'] = [json.dumps({'action': 'create', 'title': '导出失败', 'needs_code': True, 'suggested_project': 'mx'})]
     assert butler.run_once(store, config) == 1
     [task] = store.tasks()
-    assert task['project'] is None and '没能交给 agent' in model['announced'][0][1]
+    assert task['project'] is None and model['started'] == []
+    assert [p['key'] for p in model['sent'][-1]['candidate_projects']] == ['mx', 'ops']
+    assert '疑似属于项目「Management-X」' in model['announced'][-1][1] and '未自动归类也未派 agent' in model['announced'][-1][1]
+    # 未关联项目的群聊，也把全部项目作为候选，没给出建议时提示先指定项目。
+    unlinked = store.add_conversation(Conversation('dingtalk', 'none', '未关联群'), chat='direct', projects=[])
+    _ask(store, unlinked, 'm2', 30, '服务器磁盘快满了')
+    model['replies'] = [json.dumps({'action': 'create', 'title': '清理磁盘', 'needs_code': True, 'suggested_project': None})]
+    assert butler.run_once(store, config) == 1
+    assert '未唯一关联项目，暂未交给 agent' in model['announced'][-1][1] and model['started'] == []
+
+
+def test_ai_reply_mode_auto_sends_new_messages_and_falls_back_on_error(store, config, model, monkeypatch):
+    store.set_setting('notify', {'wait': {'work': 0, 'off': 0}})
+    conversation = _direct(store, 'dm-auto', 'draft')
+    now = datetime.now(timezone.utc)
+    store.db.execute('UPDATE conversations SET draft_since = ? WHERE id = ?', ((now - timedelta(minutes=20)).isoformat(), conversation))
+    store.db.commit()
+    sent_calls = []
+
+    def fake_send(_store, _config, _adapter_for, conv_id, text, reply_to, is_ai, *, handle=None, actor='me'):
+        if '失败' in text:
+            raise ValueError('平台暂时不可用')
+        sent_calls.append((conv_id, text, reply_to, is_ai, handle, actor))
+        if handle is not None:
+            store.set_handled(handle, True)
+        return {'status': 'sent', 'sent': True, 'message_id': None, 'sync_error': None}
+
+    monkeypatch.setattr(actions, 'send', fake_send)
+    # 切到「AI 回复」之前的旧消息：只存草稿、不自动发。
+    old = _ask(store, conversation, 'old', 30, '旧问题')
+    model['replies'] = [json.dumps({'action': 'reply', 'reply': '旧问题草稿', 'reason': '可直接回答'})]
+    assert butler.run_once(store, config) == 1
+    assert sent_calls == [] and '#### 建议代答' in model['announced'][-1][1]
+    # 开启后的新消息：自动代答并标已处理。
+    new = _ask(store, conversation, 'new', 10, '测试地址是什么？')
+    model['replies'] = [json.dumps({'action': 'reply', 'reply': '测试地址是 https://test.example.com', 'reason': '可直接回答'})]
+    assert butler.run_once(store, config) == 1
+    assert sent_calls == [(conversation, '测试地址是 https://test.example.com', 'new', True, new, 'ai')]
+    assert new in store.handled_ids([new]) and '#### 已自动代答' in model['announced'][-1][1]
+    # 开启后的追问：自动追问。
+    ask_more = _ask(store, conversation, 'clarify', 5, '页面打不开')
+    model['replies'] = [json.dumps({'action': 'clarify', 'reply': '请问是哪个页面报错？', 'reason': '缺信息'})]
+    assert butler.run_once(store, config) == 1
+    assert '#### 已自动追问' in model['announced'][-1][1]
+    # 自动发送失败：降级保存为草稿并通知，不记为 auto_reply。
+    fail_msg = _ask(store, conversation, 'fail', 2, '再帮我查一下')
+    model['replies'] = [json.dumps({'action': 'reply', 'reply': '触发失败的回复', 'reason': '可直接回答'})]
+    assert butler.run_once(store, config) == 1
+    assert '自动发送失败' in model['announced'][-1][1] and store.reply_drafts([fail_msg])[fail_msg]['text'] == '触发失败的回复'
+    activity = assistant._Run(store, config).background_activity()['activity']
+    assert [(e['action'], e['message_id']) for e in activity] == [
+        ('reply', old), ('auto_reply', new), ('auto_clarify', ask_more), ('reply', fail_msg)]

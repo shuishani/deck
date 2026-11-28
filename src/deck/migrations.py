@@ -1,72 +1,22 @@
-"""数据库结构：v30 起是一份干净的基线，之后的升级步骤按顺序追加在 STEPS 里，版本记在 PRAGMA user_version。
+"""数据库结构：v1 起是一份干净的基线，之后的升级步骤按顺序追加在 STEPS 里，版本记在 PRAGMA user_version。
 
-新库直接按 SCHEMA 建到基线；v29 的库执行一次清理后到基线；更早的库须先用旧版 deck 升级到 v29。
+新库直接按 SCHEMA 建到基线。
 新增结构变化时在 STEPS 末尾追加一个函数，不要改基线和已有步骤；步骤要能重复执行。
 """
 import sqlite3
 
-BASELINE = 30
+BASELINE = 1
 
-
-def _butler_and_agents(db: sqlite3.Connection) -> None:
-    """v31：管家对每段需回复（按最新一条）只判断一次；任务交给 agent 的每次运行。"""
-    db.execute("""CREATE TABLE IF NOT EXISTS butler_reviews (
-        message    INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
-        status     TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'unknown')),
-        action     TEXT,
-        task       INTEGER,
-        error      TEXT,
-        created_at TEXT NOT NULL
-    )""")
-    db.execute("""CREATE TABLE IF NOT EXISTS agent_runs (
-        id          INTEGER PRIMARY KEY,
-        task        INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-        status      TEXT NOT NULL CHECK (status IN ('starting', 'running', 'done', 'failed', 'unknown')),
-        branch      TEXT,
-        worktree    TEXT,
-        base        TEXT,
-        pid         INTEGER,
-        commits     INTEGER,
-        summary     TEXT,
-        error       TEXT,
-        created_by  TEXT NOT NULL,
-        started_at  TEXT NOT NULL,
-        finished_at TEXT
-    )""")
-    db.execute("CREATE INDEX IF NOT EXISTS agent_runs_by_task ON agent_runs (task)")
-
-
-def _butler_reason(db: sqlite3.Connection) -> None:
-    """v32：管家判断的理由，显示在管家对话里。"""
-    if "reason" not in {row[1] for row in db.execute("PRAGMA table_info(butler_reviews)")}:
-        db.execute("ALTER TABLE butler_reviews ADD COLUMN reason TEXT")
-
-
-def _agent_permissions(db: sqlite3.Connection) -> None:
-    """v33：Claude Code 运行中途的权限请求，由负责人在管家群或网页逐次允许或拒绝。"""
-    db.execute("""CREATE TABLE IF NOT EXISTS agent_permissions (
-        id         INTEGER PRIMARY KEY,
-        run        INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
-        task       INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-        tool       TEXT NOT NULL,
-        summary    TEXT NOT NULL,
-        detail     TEXT,
-        status     TEXT NOT NULL CHECK (status IN ('pending', 'allowed', 'denied', 'expired')),
-        created_at TEXT NOT NULL,
-        decided_at TEXT
-    )""")
-    db.execute("CREATE INDEX IF NOT EXISTS agent_permissions_by_run ON agent_permissions (run)")
-
-
-STEPS: list = [_butler_and_agents, _butler_reason, _agent_permissions]
+STEPS: list = []
 
 SCHEMA = """
 CREATE TABLE projects (
-    key        TEXT PRIMARY KEY,
-    name       TEXT NOT NULL,
-    repo       TEXT,
-    created_at TEXT NOT NULL,
-    background TEXT NOT NULL DEFAULT ''
+    key            TEXT PRIMARY KEY,
+    name           TEXT NOT NULL,
+    repo           TEXT,
+    created_at     TEXT NOT NULL,
+    background     TEXT NOT NULL DEFAULT '',
+    agent_commands TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE conversations (
     id           INTEGER PRIMARY KEY,
@@ -234,22 +184,50 @@ CREATE TABLE pairings (
 CREATE TABLE settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
-)
+);
+CREATE TABLE butler_reviews (
+    message    INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    status     TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'unknown')),
+    action     TEXT,
+    task       INTEGER,
+    error      TEXT,
+    created_at TEXT NOT NULL,
+    reason     TEXT
+);
+CREATE TABLE agent_runs (
+    id          INTEGER PRIMARY KEY,
+    task        INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    status      TEXT NOT NULL CHECK (status IN ('starting', 'running', 'done', 'failed', 'unknown')),
+    branch      TEXT,
+    worktree    TEXT,
+    base        TEXT,
+    pid         INTEGER,
+    commits     INTEGER,
+    summary     TEXT,
+    error       TEXT,
+    created_by  TEXT NOT NULL,
+    started_at  TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX agent_runs_by_task ON agent_runs (task);
+CREATE TABLE agent_permissions (
+    id         INTEGER PRIMARY KEY,
+    run        INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+    task       INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    tool       TEXT NOT NULL,
+    summary    TEXT NOT NULL,
+    detail     TEXT,
+    status     TEXT NOT NULL CHECK (status IN ('pending', 'allowed', 'denied', 'expired')),
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
+CREATE INDEX agent_permissions_by_run ON agent_permissions (run)
 """
 
 
 def _create(db: sqlite3.Connection) -> None:
     for statement in SCHEMA.split(";"):
         db.execute(statement)
-
-
-def _from_v29(db: sqlite3.Connection) -> None:
-    """v29 → 基线：去掉全局助理之后不再用的列、按项目记的 AI 用量，以及旧迁移留下的标记和设置。"""
-    db.execute("DROP INDEX IF EXISTS assistant_turns_scope")
-    for table, column in (("assistant_turns", "scope"), ("assistant_turns", "inputs"), ("ai_calls", "project")):
-        if column in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
-            db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
-    db.execute("DELETE FROM settings WHERE key = 'removed_direct' OR key LIKE 'migrated:%'")
 
 
 def version(db: sqlite3.Connection) -> int:
@@ -266,10 +244,8 @@ def ensure(db: sqlite3.Connection) -> None:
         current = version(db)
         if current == 0 and not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table'").fetchone():
             _create(db)
-        elif current == BASELINE - 1:
-            _from_v29(db)
         elif current < BASELINE:
-            raise RuntimeError(f"数据库版本 {current} 过旧：请先用 2026-11-27 之前的 deck 打开一次升级到 v29，再用本版本")
+            raise RuntimeError(f"数据库版本 {current} 不兼容：请重建数据库或先升级到 v{BASELINE} 基线")
         for step in STEPS[max(current, BASELINE) - BASELINE:]:
             step(db)
         db.execute(f"PRAGMA user_version = {latest}")

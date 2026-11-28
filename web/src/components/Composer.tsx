@@ -7,7 +7,7 @@ import { summarize } from '../format'
 import { useLoad, type ReplyDraft, useActions, useData, useSubmit } from '../state'
 import { checkAttachment, sizeLabel } from '../upload'
 import { useToast } from './Toast'
-import { TOUCH, composerBoxClass, composerInputClass, sendButtonClass, sendsOnEnter } from './ui'
+import { TOUCH, composerActionsClass, composerBoxClass, composerFooterClass, composerInputClass, sendButtonClass, sendsOnEnter } from './ui'
 
 
 export function Composer({
@@ -179,10 +179,10 @@ export function Composer({
   }
 
   return (
-    <div className="shrink-0 border-t border-stone-200 bg-white px-3 py-2.5 md:px-5 dark:border-stone-800 dark:bg-stone-950">
+    <div className={composerFooterClass}>
       <div
         onKeyDown={onPreviewKey}
-        className={clsx('mx-auto max-w-3xl', composerBoxClass, preview && '!border-accent-500/60 !ring-0')}
+        className={clsx('mx-auto max-w-3xl', composerBoxClass, preview && '!bg-white !ring-1 !ring-accent-500/60 dark:!bg-stone-900')}
       >
         {reply && (
           <div className="flex items-center gap-2 border-b border-stone-100 px-3 py-1.5 text-fs12 text-stone-500 dark:border-stone-800 dark:text-stone-400">
@@ -259,7 +259,7 @@ export function Composer({
                     ? '输入回复（Enter 发送，Shift + Enter 换行，Esc 取消回复）'
                     : '输入消息（Enter 发送，Shift + Enter 换行）'
             }
-            className={clsx(composerInputClass, 'px-3 pt-2.5 md:min-h-[3.6rem]')}
+            className={composerInputClass}
           />
         )}
 
@@ -295,7 +295,7 @@ export function Composer({
         {fileError && <p role="alert" className="px-3 pt-2 text-fs12 text-red-600 dark:text-red-400">{fileError}</p>}
         {error && <p role="alert" className="px-3 pt-2 text-fs12 break-words text-red-600 dark:text-red-400">{error}</p>}
 
-        <div className="flex items-center justify-between gap-2 px-2 py-1 md:py-2">
+        <div className={composerActionsClass}>
           {preview ? (
             <button
               ref={backButton}
