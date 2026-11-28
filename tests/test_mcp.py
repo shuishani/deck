@@ -51,13 +51,39 @@ def test_protocol_and_conservative_tool_set(server):
     assert replies[0]["result"]["protocolVersion"] == "2025-06-18"
     assert [r["error"]["code"] for r in replies[3:]] == [-32601, -32602, -32700]
     tools = {t["name"]: t for t in replies[1]["result"]["tools"]}
-    assert {"overview", "messages_attention", "tasks_create", "sync", "messages_send_preview",
-            "messages_send_confirm", "messages_edit_confirm", "messages_retract_confirm"} <= tools.keys()
-    assert not tools.keys() & {"messages_send", "conversations_remove", "conversations_projects", "conversations_rules", "config_update",
-                               "projects_create", "sources_pause", "auth_login", "uploads_create", "assistant_discuss"}
+    assert {"overview", "messages_attention", "messages_media", "tasks_create", "sync",
+            "projects_create", "projects_update", "projects_remove", "projects_conversations", "conversations_update",
+            "tasks_agent", "tasks_agent_stop", "tasks_agent_merge", "tasks_agent_cleanup",
+            "messages_send_preview", "messages_send_confirm", "messages_edit_confirm", "messages_retract_confirm"} <= tools.keys()
+    assert not tools.keys() & {"messages_send", "conversations_remove", "config_update", "ai_configure",
+                               "sources_pause", "auth_login", "uploads_create", "assistant_discuss", "agents_decide_permission"}
     confirm = tools["messages_send_confirm"]
     assert set(confirm["inputSchema"]["required"]) == {"operation_id", "conversation", "text", "conversation_name"}
-    assert confirm["annotations"]["destructiveHint"] and tools["overview"]["annotations"]["readOnlyHint"]
+    assert confirm["annotations"]["destructiveHint"] and tools["tasks_agent_merge"]["annotations"]["destructiveHint"]
+    assert tools["overview"]["annotations"]["readOnlyHint"]
+
+
+def test_media_tool_returns_native_image_and_text_attachments(server, store):
+    raw_img = {"channel_id": "c", "files": [{"id": "f1", "filename": "err.png", "mime_type": "image/png"}]}
+    raw_txt = {"channel_id": "c", "files": [{"id": "f2", "filename": "run.log", "mime_type": "text/plain"}]}
+    store.add_messages(1, [
+        _msg("img", "OTHER", "![err.png](channel-file:f1) 看图", 5),
+        _msg("txt", "OTHER", "日志", 4),
+    ], {"ME"})
+    img_id = store.db.execute("SELECT id FROM messages WHERE remote_id = 'img'").fetchone()[0]
+    txt_id = store.db.execute("SELECT id FROM messages WHERE remote_id = 'txt'").fetchone()[0]
+    store.db.execute("UPDATE conversations SET source = 'channel' WHERE id = 1")
+    store.db.execute("UPDATE messages SET raw = ? WHERE id = ?", (json.dumps(raw_img), img_id))
+    store.db.execute("UPDATE messages SET raw = ? WHERE id = ?", (json.dumps(raw_txt), txt_id))
+    store.db.commit()
+    store.media_dir.mkdir(exist_ok=True)
+    (store.media_dir / f"{img_id}-0.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+    (store.media_dir / f"{txt_id}-0.log").write_text("ERROR 502", encoding="utf-8")
+    img_res = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                             "params": {"name": "messages_media", "arguments": {"id": img_id, "index": 0}}})["result"]
+    assert not img_res["isError"] and img_res["content"][0]["type"] == "image" and img_res["content"][0]["mimeType"] == "image/png"
+    failed, txt_body = call(server, "messages_media", id=txt_id, index=0)
+    assert not failed and "ERROR 502" in txt_body["text"]
 
 
 def test_task_source_is_declared_and_built_from_local_message(server, store):

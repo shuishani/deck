@@ -1,9 +1,11 @@
 """MCP 服务（stdio）：把操作注册表里允许 agent 用的操作包成工具，不另写业务逻辑。
 
-只读操作全部开放；写操作只开放只改本地、能在看板上改回来的。移除会话、改设置、会话设置与项目关联、
-项目、暂停平台不开放。发送、编辑、撤回各拆成 _preview 和 _confirm 两个工具：确认工具的参数带着
-会话名和正文，客户端请用户批准时（包括转到手机上的）能直接看到要发什么。
+只读操作全部开放（含 messages_media 看图与读文本/docx 附件）；写操作开放日常可逆的本地管理（任务、项目、
+会话设置与关联、同步、agent 启停/合并/清理）。高危的凭据、登录设备、全局设置、暂停平台和移除会话不开放。
+发送、编辑、撤回各拆成 _preview 和 _confirm 两个工具：确认工具的参数带着会话名和正文，客户端请用户批准时
+（包括转到手机上的）能直接看到要发什么。
 """
+import base64
 import json
 import sqlite3
 import sys
@@ -12,7 +14,7 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any, BinaryIO, Callable
 
-from . import api
+from . import ai, api, media
 from . import config as config_module
 from .config import Config
 from .health import SourceHealth
@@ -20,11 +22,15 @@ from .runner import ToolError
 from .store import Store
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-WRITES = ("messages.handled", "tasks.create", "tasks.link", "tasks.unlink",
-          "tasks.update", "tasks.remove", "sync")
+WRITES = (
+    "messages.handled", "tasks.create", "tasks.link", "tasks.unlink", "tasks.update", "tasks.remove", "sync",
+    "projects.create", "projects.update", "projects.remove", "projects.conversations", "conversations.update",
+    "tasks.agent", "tasks.agent_stop", "tasks.agent_merge", "tasks.agent_cleanup",
+)
+DESTRUCTIVE = {"tasks.remove", "projects.remove", "tasks.agent_merge"}
 SENDS = ("messages.send", "messages.edit", "messages.retract")
 INSTRUCTIONS = (
-    "deck 是个人的消息与项目中枢：钉钉、channel 的会话（群聊和单聊）消息，以及项目和任务。"
+    "deck 是个人的消息与项目中枢：钉钉、channel 的会话（群聊和私聊）消息，以及项目和任务。"
     "先用 overview 或 messages_attention 了解情况。"
     "管家在后台为超时的需回复自动建任务或挂到已有任务；tasks_get 带任务交给 agent 的运行记录（分支、提交数、说明）。"
     "发送、编辑、撤回都分两步：先调用 *_preview，把预览里的会话名、正文和提示原样告诉用户；"
@@ -56,7 +62,7 @@ def tools() -> dict[str, Tool]:
                               {"readOnlyHint": True, "openWorldHint": False}, item.handler))
         elif item.name in WRITES:
             found.append(Tool(name, item.summary, item.params,
-                              {"readOnlyHint": False, "destructiveHint": item.name == "tasks.remove",
+                              {"readOnlyHint": False, "destructiveHint": item.name in DESTRUCTIVE,
                                "openWorldHint": item.name == "sync"}, item.handler))
         elif item.name in SENDS:
             found.extend(_two_step(item, name))
@@ -157,7 +163,25 @@ class Server:
         except Exception as error:  # noqa: BLE001 - 一次调用出错不能拖垮整个会话。
             traceback.print_exc(file=sys.stderr)
             return _text(f"内部错误：{type(error).__name__}", error=True)
+        if isinstance(result, media.Media):
+            return _media_response(ctx, result, args)
         return _text(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def _media_response(ctx: api.Context, item: media.Media, args: dict) -> dict:
+    meta = {"name": item.name, "mime": item.mime, "path": str(item.path)}
+    if item.mime in ai._VISION_MIMES and item.path.stat().st_size <= ai.MAX_IMAGE_BYTES:
+        encoded = base64.b64encode(item.path.read_bytes()).decode("ascii")
+        return {"content": [{"type": "image", "data": encoded, "mimeType": item.mime},
+                            {"type": "text", "text": json.dumps(meta, ensure_ascii=False)}], "isError": False}
+    try:
+        row = ctx.store.message(int(args["id"]))
+        if row:
+            _, text = ai.read_attachment_text(ctx.store, ctx.config, row, int(args["index"]))
+            return _text(json.dumps({**meta, "text": text}, ensure_ascii=False, indent=2))
+    except (ValueError, KeyError, OSError):
+        pass
+    return _text(json.dumps({**meta, "note": "二进制文件，请直接按 path 查看"}, ensure_ascii=False, indent=2))
 
 
 def _text(text: str, error: bool = False) -> dict:

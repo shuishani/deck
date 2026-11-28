@@ -78,7 +78,7 @@ def agents_overview(ctx, _args):
 
 
 @op("tasks.agent_stop", "POST", r"/api/tasks/(?P<id>\d+)/agent/stop", "write",
-    "手动停止任务当前正在运行的 agent", web_only=True,
+    "手动停止任务当前正在运行的 agent",
     params={"id*": "integer 任务 id"})
 def agent_stop(ctx, args):
     id = int(args["id"])
@@ -87,14 +87,14 @@ def agent_stop(ctx, args):
 
 
 @op("tasks.agent_merge", "POST", r"/api/tasks/(?P<id>\d+)/agent/merge", "write",
-    "把任务的 agent 分支合并到本地仓库当前分支（不推送远端），清理 worktree 并标记任务完成", web_only=True,
+    "把任务的 agent 分支合并到本地仓库当前分支（不推送远端），清理 worktree 并标记任务完成",
     params={"id*": "integer 任务 id"})
 def agent_merge(ctx, args):
     return agents.merge(ctx.store, ctx.config, int(args["id"]))
 
 
 @op("tasks.agent_cleanup", "POST", r"/api/tasks/(?P<id>\d+)/agent/cleanup", "write",
-    "清理任务的 agent worktree（保留 git 分支和提交记录）", web_only=True,
+    "清理任务的 agent worktree（保留 git 分支和提交记录）",
     params={"id*": "integer 任务 id"})
 def agent_cleanup(ctx, args):
     return agents.cleanup_worktree(ctx.store, ctx.config, int(args["id"]))

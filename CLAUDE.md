@@ -52,4 +52,4 @@
 - 管家（`butler.py`）是 deck 自己的后台 AI，不依赖 BaoCode Bot、DSH 等常驻服务，不加新设置：AI 可读会话的需回复超过提醒等待时间就接手，照 EasyDIP 先查已有未完成任务，对得上就挂消息，否则新建（项目按唯一关联，不让 AI 猜）；闲聊和普通问题不建。建、挂都推送。
 - 交给 agent（`agents.py`）：管家判断要改代码、且项目填了本地仓库的任务自动派；手动建的任务在详情里点「交给 agent」。用 Claude Code（`claude -p`）在项目仓库里做，每个任务一个分支 `deck/task-<任务>` 和 worktree `~/.deck/agents/task-<任务>/worktree`，重跑时接着用并续上同一个会话（`--resume`），只能读写文件和 git status/diff/log，跑完由 deck 把改动提交到该分支（用户的 Claude Code 设置要求 git commit 先询问，agent 自己提交会被拒）；不跑测试、不推送、不合并、不部署；超过 1 小时结束。跑完任务进「待审阅」（不是已完成），失败回「待处理」，都推送。
 - 要分三期做：感知汇报 → 问题研判 → 自动修复。服务器部署或操作，起步阶段每次都要用户审核。小问题代回复，先一键确认，稳定后再按白名单自动发。
-- MCP（`deck mcp`，2026-11-27 定稿）给外部 agent 查询和少量操作：读全部开放；写只开放能在看板上改回来的（标为已处理、任务增删改与挂消息、同步）；发送、编辑、撤回分 `*_preview` / `*_confirm` 两步。改设置、会话设置、项目、移除会话、交给 agent 不开放。
+- MCP（`deck mcp`）给外部 agent 完整操作日常闭环：读全部开放（`messages_media` 直接返回图片块或文本/Word 正文）；写开放日常可逆操作（标已处理、任务、项目、会话设置与关联、同步、agent 启停/本地合并/清理，`tasks_remove` / `projects_remove` / `tasks_agent_merge` 标 `destructiveHint`）；发送、编辑、撤回分 `*_preview` / `*_confirm` 两步。高危项（改全局/AI/提醒设置、登录设备、移除会话、审批权限）不开放。

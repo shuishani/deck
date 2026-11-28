@@ -102,8 +102,9 @@ def retract_message(ctx, args):
     return {"ok": True}
 
 
-@op("messages.media", "GET", r"/api/media/(?P<id>\d+)/(?P<index>\d+)", "read", "消息里的图片、语音、文件",
-    web_only=True)
+@op("messages.media", "GET", r"/api/media/(?P<id>\d+)/(?P<index>\d+)", "read",
+    "查看消息里的图片、文本/Word 附件内容或本地文件路径",
+    params={"id*": "integer 消息 id", "index*": "integer 附件序号（从 0 开始）"})
 def get_media(ctx, args):
     return media.get(ctx.store, ctx.adapter_for, int(args["id"]), int(args["index"]))
 
